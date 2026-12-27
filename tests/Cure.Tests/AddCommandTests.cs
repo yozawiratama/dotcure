@@ -77,6 +77,39 @@ public class AddCommandTests
             Assert.True(id.Contains('.') || id == alias, $"{alias} -> {id}");
     }
 
+    [Theory]
+    [InlineData("net10.0", 10)]
+    [InlineData("net10.0-windows10.0.19041.0", 10)]
+    [InlineData("net48", null)]
+    [InlineData("netstandard2.0", null)]
+    [InlineData("", null)]
+    public void The_dotnet_version_comes_from_the_target_framework(string framework, int? expected) =>
+        Assert.Equal(expected, AddCommand.DotNetVersion(framework));
+
+    [Fact]
+    public void Packages_tied_to_a_dotnet_version_are_known_and_others_are_left_alone()
+    {
+        string[] tied = ["OpenApi", "JwtBearer", "EfSqlite", "EfSqlServer", "EfPostgres", "EfDesign"];
+        Assert.Equal(tied.Order(), AddCommand.Aliases.Where(a => AddCommand.FollowsDotNet(a.PackageId)).Select(a => a.Alias).Order());
+    }
+
+    [Fact]
+    public void The_newest_stable_version_for_that_dotnet_is_chosen()
+    {
+        const string json = """
+            warning: something the SDK says first
+            {"version":2,"problems":[],"searchResult":[
+              {"sourceName":"broken","problems":[]},
+              {"sourceName":"a","packages":[{"id":"X.Y","version":"10.0.9"},{"id":"X.Y","version":"10.0.16"},{"id":"X.Y","version":"10.1.0-rc.1"},{"id":"X.Y","version":"11.0.1"}]},
+              {"sourceName":"b","packages":[{"id":"x.y","version":"10.0.2"},{"id":"Z","version":"10.9.0"}]}]}
+            """;
+        Assert.Equal("10.0.16", AddCommand.NewestFor(json, "X.Y", 10));
+        Assert.Equal("11.0.1", AddCommand.NewestFor(json, "X.Y", 11));
+        Assert.Null(AddCommand.NewestFor(json, "X.Y", 12));
+        Assert.Null(AddCommand.NewestFor("no answer", "X.Y", 10));
+        Assert.Null(AddCommand.NewestFor("{\"other\":1}", "X.Y", 10));
+    }
+
     private static async Task<(int Code, string Out, string Err)> Run(params string[] args)
     {
         var o = new StringWriter();

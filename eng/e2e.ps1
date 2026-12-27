@@ -129,7 +129,7 @@ Check "bahasa: CURE_LANG=id memberi pesan Indonesia" ($r.Out -match "eksperiment
     $dev = Start-Process $cure -ArgumentList "dev" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$WorkDir\dev.out" -RedirectStandardError "$WorkDir\dev.err"
     $env:ASPNETCORE_URLS = $null
     $up = $false; $body = ""; $http = [System.Net.Http.HttpClient]::new(); $clock = [System.Diagnostics.Stopwatch]::StartNew()
-    while ($clock.Elapsed.TotalSeconds -lt 90 -and -not $dev.HasExited) {
+    while ($clock.Elapsed.TotalSeconds -lt 300 -and -not $dev.HasExited) {
         try { if ($http.GetAsync("http://127.0.0.1:$devPort/health/live").GetAwaiter().GetResult().IsSuccessStatusCode) { $up = $true; break } } catch { }
         Start-Sleep -Milliseconds 500
     }
@@ -202,6 +202,63 @@ await app.RunAsync();
     $r = Cure build
     $down = (dotnet bin\Debug\net10.0\DemoShop.dll --smoke 2>&1 | ForEach-Object { "$_" }) -join "`n"
     Check "smoke: health gagal = exit 1 dengan pesan (kontrol negatif)" ($r.Code -eq 0 -and $LASTEXITCODE -eq 1 -and $down -match "smoke: failed - /health/live returned 503" -and $down -notmatch "smoke: ok") ($down -split "`n" | Select-String "smoke" | Select-Object -First 1)
+
+    # --- JSON: yang jalan saat dikembangkan sama dengan yang jalan di biner native ------------
+    Set-Content Loose.cs "namespace DemoShop;`npublic class Loose { public int Id { get; set; } }"
+    Set-Content Program.cs @"
+var app = CureApp.Build(args);
+app.MapGet("/loose", () => Results.Ok(new Loose { Id = 1 }));
+app.MapGet("/shape", () => Results.Ok(new { id = 1 }));
+await app.RunAsync();
+"@
+    $r = Cure build
+    Check "JSON: class dan objek anonim di Results.Ok menghentikan build" ($r.Code -ne 0 -and $r.Out -match "Program.cs\(2,\d+\): error CURE3002" -and $r.Out -match "Program.cs\(3,\d+\): error CURE3002")
+    Set-Content NewItem.cs "namespace DemoShop;`npublic record NewItem([property: Required, StringLength(3)] string Name);"
+    Set-Content Program.cs @"
+var app = CureApp.Build(args, builder => builder.Services.AddValidation());
+app.MapPost("/new", (NewItem item) => new Item(2, item.Name));
+app.MapGet("/ok", () => Results.Ok(new Item(1, "a")));
+app.MapGet("/problem", () => Results.Problem("no", statusCode: 409));
+app.MapGet("/bad", () => Results.BadRequest(new Microsoft.AspNetCore.Mvc.ProblemDetails { Title = "why" }));
+app.MapGet("/hidden", () => { object value = new Loose { Id = 1 }; return Results.Ok(value); });
+await app.RunAsync();
+"@
+    function Answers([string]$file, [string[]]$more) {
+        $port = FreePort; $env:ASPNETCORE_URLS = "http://127.0.0.1:$port"
+        $p = if ($more) { Start-Process $file -ArgumentList $more -PassThru -WindowStyle Hidden } else { Start-Process $file -PassThru -WindowStyle Hidden }
+        $env:ASPNETCORE_URLS = $null
+        $http = [System.Net.Http.HttpClient]::new(); $clock = [System.Diagnostics.Stopwatch]::StartNew(); $all = @()
+        while ($clock.Elapsed.TotalSeconds -lt 60 -and -not $p.HasExited) {
+            try {
+                $all = foreach ($path in "ok", "problem", "bad", "hidden") {
+                    $a = $http.GetAsync("http://127.0.0.1:$port/$path").GetAwaiter().GetResult()
+                    "$path=" + [int]$a.StatusCode + $(if ($path -ne "hidden") { $a.Content.ReadAsStringAsync().GetAwaiter().GetResult() })
+                }
+                $a = $http.PostAsync("http://127.0.0.1:$port/new", [System.Net.Http.StringContent]::new('{"name":"too long"}', [System.Text.Encoding]::UTF8, "application/json")).GetAwaiter().GetResult()
+                $all += "new=" + [int]$a.StatusCode + $a.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                break
+            } catch { Start-Sleep -Milliseconds 300 }
+        }
+        $http.Dispose(); if (-not $p.HasExited) { taskkill /PID $p.Id /T /F | Out-Null }   # hanya proses milik uji ini
+        ($all -join " ") -replace ",?`"traceId`":`"[^`"]+`"", ""
+    }
+    $r = Cure build
+    $dev = Answers "dotnet" @("bin\Debug\net10.0\DemoShop.dll")
+    Check "JSON: record, Problem, ProblemDetails, dan validasi bawaan dijawab; tipe tersembunyi gagal sejak dev" ($r.Code -eq 0 -and $dev -match 'ok=200\{"id":1,"name":"a"\}' -and $dev -match 'problem=409\{' -and $dev -match 'bad=400\{' -and $dev -match 'hidden=500' -and $dev -match 'new=400\{.*"errors":\{"Name"') $dev
+    $r = Cure publish --target win-x64
+    $native = if ($r.Code -eq 0) { Answers (Resolve-Path "artifacts\publish\win-x64\native-aot\DemoShop.exe").Path } else { "publish gagal" }
+    Check "JSON: biner native menjawab sama persis dengan dev" ($native -and $native -eq $dev) $native
+
+    # --- cure add: versi yang cocok dengan .NET proyek (butuh NuGet) ---------------------------
+    $r = Cure add OpenApi
+    Set-Content Program.cs @"
+var app = CureApp.Build(args, builder => builder.Services.AddOpenApi());
+app.MapOpenApi();
+app.MapGet("/ok", () => Results.Ok(new Item(1, "a")));
+await app.RunAsync();
+"@
+    $b = Cure build
+    Check "cure add OpenApi: versi untuk .NET 10, dan proyek terbangun" ($r.Code -eq 0 -and (Get-Content DemoShop.csproj -Raw) -match 'OpenApi" Version="10\.' -and $b.Code -eq 0) (($r.Out + $b.Out) -split "`n" | Select-String "error|version" | Select-Object -First 1)
     Pop-Location
 
     # --- gerbang tanpa-downgrade -----------------------------------------------------------

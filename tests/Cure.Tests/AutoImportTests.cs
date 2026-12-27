@@ -475,4 +475,40 @@ public class AutoImportTests
         finally { Directory.Delete(dir, recursive: true); }
     }
 
+    [Fact]
+    public void A_long_method_does_not_make_the_resolver_quadratic()
+    {
+        // Found in a real project: one new model per name bound the whole method again for every name in it.
+        // 50 files took 521 s of processor time. Four times the names may cost more than four times the work,
+        // but not sixteen times.
+        static string Source(int lines) => "class App { void Run() { var s = new Stopwatch(); long n = 0;\n"
+            + string.Concat(Enumerable.Range(0, lines).Select(i => $"n += s.ElapsedTicks + System.Math.Max(n, {i});\n")) + "} }";
+        static TimeSpan Time(int lines)
+        {
+            string source = Source(lines);
+            var best = TimeSpan.MaxValue;
+            for (int i = 0; i < 3; i++)
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var result = Resolve(source, Config());
+                if (watch.Elapsed < best) best = watch.Elapsed;
+                Assert.Empty(Errors(result));
+                Assert.Contains("global using global::System.Diagnostics;", result.GeneratedSource);
+            }
+            return best;
+        }
+        Time(10);
+        var small = Time(1000);
+        var large = Time(4000);
+        Assert.True(large < small * 10 + TimeSpan.FromSeconds(1), $"1000 lines: {small.TotalMilliseconds:F0} ms, 4000 lines: {large.TotalMilliseconds:F0} ms");
+    }
+
+    [Fact]
+    public void A_project_that_writes_its_own_usings_gets_an_empty_result()
+    {
+        var result = Resolve("using System.Diagnostics;\nclass App { object Run() => new Stopwatch(); }", Config());
+        Assert.Empty(result.Diagnostics);
+        Assert.Empty(result.Imports);
+        Assert.DoesNotContain("global using", result.GeneratedSource);
+    }
 }

@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Cure.Core;
+using Cure.Publish;
 
 namespace Cure.Cli;
 
@@ -72,6 +74,40 @@ public static class AddCommand
         static Resolution Fail(string error, string next) => new(null, null, null, error, next);
     }
 
+    /// <summary>
+    /// Packages whose major version is a .NET version: 11.x is written for net11.0 and nothing older.
+    /// 'dotnet add package' takes the newest one all the same, and the project stops building.
+    /// </summary>
+    public static bool FollowsDotNet(string packageId) =>
+        new[] { "Microsoft.AspNetCore.", "Microsoft.EntityFrameworkCore", "Npgsql.EntityFrameworkCore." }
+            .Any(p => packageId.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The 10 in net10.0 or net10.0-windows; null for anything else (netstandard2.0, net48).</summary>
+    public static int? DotNetVersion(string targetFramework) =>
+        targetFramework.StartsWith("net", StringComparison.Ordinal) && targetFramework.Split('-')[0][3..].Split('.') is [var major, _]
+        && int.TryParse(major, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int number) ? number : null;
+
+    /// <summary>The newest stable version for this .NET version, from the JSON of 'dotnet package search --exact-match'.</summary>
+    public static string? NewestFor(string searchJson, string packageId, int dotnet)
+    {
+        // Warnings of the SDK may stand before the document.
+        int start = searchJson.IndexOf('{');
+        if (start < 0) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(searchJson[start..]);
+            return document.RootElement.GetProperty("searchResult").EnumerateArray()
+                .Where(source => source.TryGetProperty("packages", out _))
+                .SelectMany(source => source.GetProperty("packages").EnumerateArray())
+                .Where(p => string.Equals(p.GetProperty("id").GetString(), packageId, StringComparison.OrdinalIgnoreCase))
+                .Select(p => p.GetProperty("version").GetString())
+                .Select(v => (Text: v, Number: Version.TryParse(v, out var number) ? number : null)) // a prerelease does not parse
+                .Where(v => v.Number is not null && v.Number.Major == dotnet)
+                .OrderByDescending(v => v.Number).Select(v => v.Text).FirstOrDefault();
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { return null; }
+    }
+
     public static async Task<int> RunAsync(IReadOnlyList<string> args, CureConsole console, CancellationToken ct)
     {
         var reader = CliApp.ParseOrReport(args, new[] { "project" }, new[] { "list", "id" }, forwardUnknown: true, console, "add");
@@ -108,9 +144,29 @@ public static class AddCommand
         if (r.Alias is not null && !string.Equals(r.Alias, r.PackageId, StringComparison.Ordinal))
             console.Plain($"{r.Alias} -> {r.PackageId}");
 
+        string? version = r.Version;
+        bool chosenByUser = version is not null || reader.Passthrough.Any(a => a is "--version" or "-v" or "--prerelease" || a.StartsWith("--version=", StringComparison.Ordinal));
+        if (!chosenByUser && FollowsDotNet(r.PackageId!)
+            && await EnvironmentProbe.ReadProjectAsync(project, ct).ConfigureAwait(false) is { } facts && DotNetVersion(facts.TargetFramework) is { } dotnet)
+        {
+            var search = new List<string> { "package", "search", r.PackageId!, "--exact-match", "--format", "json" };
+            int source = reader.Passthrough.ToList().FindIndex(a => a is "--source" or "-s");
+            if (source >= 0 && source + 1 < reader.Passthrough.Count) { search.Add("--source"); search.Add(reader.Passthrough[source + 1]); }
+            var answer = await ProcessRunner.RunAsync("dotnet", search, workingDirectory: Path.GetDirectoryName(Path.GetFullPath(project)), cancellationToken: ct).ConfigureAwait(false);
+            version = answer.ExitCode == 0 ? NewestFor(string.Join("\n", answer.Output), r.PackageId!, dotnet) : null;
+            if (version is null)
+            {
+                // The newest version may be for a later .NET: say so instead of adding it.
+                console.Error(L.T($"No version of {r.PackageId} for .NET {dotnet} was found.", $"Tidak ditemukan versi {r.PackageId} untuk .NET {dotnet}."),
+                    L.T($"check the connection to NuGet, or name the version: '{ProductInfo.CommandName} add {given[0]}@{dotnet}.0.0'.", $"periksa sambungan ke NuGet, atau sebut versinya: '{ProductInfo.CommandName} add {given[0]}@{dotnet}.0.0'."));
+                return ExitCodes.Failure;
+            }
+            console.Plain(L.T($"version {version}, the newest for .NET {dotnet}", $"versi {version}, terbaru untuk .NET {dotnet}"));
+        }
+
         var sdkArgs = new List<string> { "add", project, "package" };
         sdkArgs.Add(r.PackageId!);
-        if (r.Version is not null) { sdkArgs.Add("--version"); sdkArgs.Add(r.Version); }
+        if (version is not null) { sdkArgs.Add("--version"); sdkArgs.Add(version); }
         sdkArgs.AddRange(reader.Passthrough);
         return await SdkCommands.RunAsync(sdkArgs, console, ct,
             L.T("The package was not added.", "Paket tidak ditambahkan."),

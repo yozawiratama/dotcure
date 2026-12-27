@@ -15,6 +15,19 @@ public class EndpointJsonTests
         sealed class App { public void MapGet(string p, Delegate d) { } public void MapPost(string p, Delegate d) { } }
         [AttributeUsage(AttributeTargets.Parameter)] sealed class FromBodyAttribute : Attribute { }
         interface IResult { }
+        class JsonSerializerContext { }
+        [AttributeUsage(AttributeTargets.Class, AllowMultiple = true)] sealed class JsonSerializableAttribute(Type type) : Attribute { }
+        static class Results
+        {
+            public static IResult Ok(object? value = null) => new Custom();
+            public static IResult Ok<T>(T? value) => new Custom();
+            public static IResult Created(string uri, object? value) => new Custom();
+            public static IResult CreatedAtRoute(string name, object? routeValues, object? value) => new Custom();
+            public static IResult BadRequest(object? error = null) => new Custom();
+            public static IResult Json(object? data, object? options = null) => new Custom();
+        }
+        static class TypedResults { public static Ok<T> Ok<T>(T value) => new Ok<T>(); }
+        class ProblemDetails { }
         public record Item(string Name);
         public class Plain { public string Name { get; set; } = ""; }
         public enum Colour { Red }
@@ -76,6 +89,37 @@ public class EndpointJsonTests
         Assert.Equal(DiagnosticSeverity.Error, only.Severity);
         Assert.Contains(subject, only.GetMessage());
         Assert.Contains(advice, only.GetMessage());
+    }
+
+    [Theory]
+    [InlineData("app.MapGet(\"/\", () => Results.Ok(new Item(\"a\")));")]
+    [InlineData("app.MapGet(\"/\", () => Results.Ok());")]
+    [InlineData("app.MapGet(\"/\", () => Results.Ok(null));")]
+    [InlineData("app.MapGet(\"/\", () => Results.Ok(\"text\"));")]
+    [InlineData("app.MapGet(\"/\", () => Results.CreatedAtRoute(\"r\", new { id = 1 }, new Item(\"a\")));")]
+    [InlineData("app.MapGet(\"/\", () => Results.Json(new Plain(), new object()));")]
+    [InlineData("app.MapGet(\"/\", () => Results.BadRequest(new ProblemDetails()));")]
+    [InlineData("object o = 1; app.MapGet(\"/\", () => Results.Ok(o));")]
+    public async Task Values_a_result_can_write_pass(string statement) => Assert.Empty(await Run(statement));
+
+    [Theory]
+    [InlineData("app.MapGet(\"/\", () => Results.Ok(new { id = 1 }));", "anonymous object")]
+    [InlineData("app.MapGet(\"/\", () => Results.Ok(new Plain()));", "declare it as a record")]
+    [InlineData("app.MapGet(\"/\", () => Results.Created(\"/1\", new Plain()));", "declare it as a record")]
+    [InlineData("app.MapGet(\"/\", () => Results.BadRequest(new { why = \"a\" }));", "anonymous object")]
+    [InlineData("app.MapGet(\"/\", () => Results.Json(new List<Plain>()));", "declare it as a record")]
+    [InlineData("app.MapGet(\"/\", () => TypedResults.Ok(new Plain()));", "declare it as a record")]
+    [InlineData("app.MapGet(\"/\", IResult () => TypedResults.Ok(new Plain()));", "declare it as a record")]
+    [InlineData("IResult Later() => Results.Ok(new Plain()); app.MapGet(\"/\", Later);", "declare it as a record")]
+    public async Task Values_a_result_cannot_write_are_reported_once(string statement, string advice) =>
+        Assert.Contains(advice, Assert.Single(await Run(statement)).GetMessage());
+
+    [Fact]
+    public async Task A_type_registered_in_a_context_of_the_project_passes()
+    {
+        const string context = "[JsonSerializable(typeof(Plain))] class Mine : JsonSerializerContext { }\n";
+        Assert.Empty(await Run("app.MapGet(\"/\", () => new Plain()); app.MapGet(\"/b\", () => Results.Ok(new Plain()));", Prelude + context));
+        Assert.Single(await Run("app.MapGet(\"/\", () => new List<Plain>());", Prelude + context));
     }
 
     [Fact]

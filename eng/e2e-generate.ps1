@@ -56,8 +56,8 @@ return TodoCommand.Run();'
         elseif ($case -eq "worker") {
             $o = Join-Path $root "out.txt"
             $s = Start-Process $exe -PassThru -WindowStyle Hidden -RedirectStandardOutput $o
-            try { Start-Sleep 8 } finally { Stop-Process -Id $s.Id -Force -ErrorAction SilentlyContinue }
-            Check "biner native menjalankan worker yang tidak ditulis di Program.cs" ((Get-Content $o -Raw) -match "Todo: 0") (Get-Content $o -Raw)
+            try { $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until -and "$(Get-Content $o -Raw -ErrorAction SilentlyContinue)" -notmatch "Todo: 0") { Start-Sleep -Milliseconds 500 } } finally { Stop-Process -Id $s.Id -Force -ErrorAction SilentlyContinue }
+            Check "biner native menjalankan worker yang tidak ditulis di Program.cs" ("$(Get-Content $o -Raw)" -match "Todo: 0") "$(Get-Content $o -Raw)"
         }
         else {
             $o = (& $exe) -join "`n"

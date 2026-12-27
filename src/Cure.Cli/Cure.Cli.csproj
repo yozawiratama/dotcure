@@ -8,6 +8,8 @@
     <ToolCommandName>cure</ToolCommandName>
     <PackageId>$(CureProductName)</PackageId>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- A build starts this program several times and it ends soon: collecting a profile costs more than it brings. -->
+    <TieredPGO>false</TieredPGO>
     <!-- Templat front end membawa .gitignore; bawaan NuGet membuang berkas berawalan titik. -->
     <NoDefaultExcludes>true</NoDefaultExcludes>
   </PropertyGroup>

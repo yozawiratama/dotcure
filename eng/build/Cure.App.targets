@@ -17,6 +17,9 @@
     <CureWire Condition="'$(CureWire)' == '' and '$(CureApp)' == 'true'">true</CureWire>
     <_CureJsonKind>plain</_CureJsonKind>
     <_CureJsonKind Condition="'$(CureApp)' == 'true' and '$(UsingMicrosoftNETSdkWeb)' == 'true'">web</_CureJsonKind>
+    <!-- JSON follows the rules of the native program while you develop too: a type without type information
+         fails at 'cure dev', not after 'cure publish'. A program that never ships as NativeAOT may set this to true. -->
+    <JsonSerializerIsReflectionEnabledByDefault Condition="'$(JsonSerializerIsReflectionEnabledByDefault)' == '' and '$(CureJson)' == 'true' and '$(_CureJsonKind)' == 'web'">false</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(CureApp)' == 'true' and '$(UsingMicrosoftNETSdkWeb)' == 'true'">

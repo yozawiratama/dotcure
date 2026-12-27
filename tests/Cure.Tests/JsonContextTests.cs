@@ -32,6 +32,8 @@ public class JsonContextTests
         Assert.Contains("JsonSerializable(typeof(int))", result.GeneratedSource);
         Assert.Contains("JsonSerializable(typeof(string[]))", result.GeneratedSource);
         Assert.Contains("Dictionary<string, string>", result.GeneratedSource);
+        Assert.Contains("typeof(global::Microsoft.AspNetCore.Mvc.ProblemDetails), TypeInfoPropertyName = \"CureProblemDetails\"", result.GeneratedSource);
+        Assert.Contains("typeof(global::Microsoft.AspNetCore.Http.HttpValidationProblemDetails)", result.GeneratedSource);
         Assert.Contains("partial class CureJsonContext", result.GeneratedSource);
         Assert.DoesNotContain("Plain", result.GeneratedSource);
     }

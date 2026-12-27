@@ -27,9 +27,10 @@ public static class AutoImportResolver
             .Select(s => CSharpSyntaxTree.ParseText(s.Text, parseOptions, s.Path, Encoding.UTF8))
             .ToList();
         bool topLevel = trees.Any(t => t.GetRoot() is CompilationUnitSyntax cu && cu.Members.OfType<GlobalStatementSyntax>().Any());
+        // Nullable analysis has no say in what a name binds to, and it is the most expensive part of GetDiagnostics.
         var options = new CSharpCompilationOptions(
             topLevel ? OutputKind.ConsoleApplication : OutputKind.DynamicallyLinkedLibrary,
-            nullableContextOptions: NullableContextOptions.Enable);
+            nullableContextOptions: NullableContextOptions.Disable);
         var original = CSharpCompilation.Create(request.AssemblyName, trees, request.References, options);
 
         // 1) Qualifier → alias. Setiap qualifier harus menunjuk tepat satu asal simbol.
@@ -70,6 +71,10 @@ public static class AutoImportResolver
         }
         aliasLines.Sort(StringComparer.Ordinal);
 
+        // Every name is known already, as in a project that writes its own usings: nothing to import, nothing that could change.
+        if (aliasLines.Count == 0 && request.Config.Sources.Count == 0 && !original.GetDiagnostics().Any(d => IsUnbound(d.Id)))
+            return new AutoImportResult(Render(aliasLines, Array.Empty<string>(), Array.Empty<string>()), diagnostics, Array.Empty<ResolvedImport>());
+
         // 2) Potret ikatan yang sudah sah, sebelum ada impor tambahan.
         var baseline = SnapshotBindings(original);
 
@@ -85,6 +90,8 @@ public static class AutoImportResolver
             pending.Clear();
             var current = WithGenerated(original, parseOptions, aliasLines, staticImports, namespaceImports);
             bool progress = false;
+            // One model per file: it remembers what it has bound. A new one for every name binds the whole method again.
+            var modelOf = Models(current);
 
             // Types first. A name that looks unbound only because its base type or receiver is
             // not imported yet must not be resolved on its own: it may bind normally afterwards.
@@ -94,12 +101,12 @@ public static class AutoImportResolver
             foreach (var d in all)
             {
                 if ((d.Id == "CS0246") != typePass) continue;
-                if (d.Id is not ("CS0103" or "CS0246" or "CS1061") || d.Location.SourceTree is not { } tree || !trees.Contains(tree)) continue;
+                if (!IsUnbound(d.Id) || d.Location.SourceTree is not { } tree || !trees.Contains(tree)) continue;
                 var found = tree.GetRoot().FindNode(d.Location.SourceSpan, getInnermostNodeForTie: true);
                 var nameNode = found as SimpleNameSyntax ?? found.DescendantNodesAndSelf().OfType<SimpleNameSyntax>().FirstOrDefault();
                 if (nameNode is null || resolved.ContainsKey(nameNode)) continue;
                 string name = nameNode.Identifier.ValueText;
-                var model = current.GetSemanticModel(tree);
+                var model = modelOf(tree);
                 var span = nameNode.GetLocation().GetLineSpan();
                 (string? file, int line, int col) = (span.Path, span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1);
 
@@ -198,11 +205,12 @@ public static class AutoImportResolver
         // 4) Verifikasi: Roslyn mengikat ulang seluruh proyek dengan impor yang dihasilkan.
         var final = WithGenerated(original, parseOptions, aliasLines, staticImports, namespaceImports);
         var imports = new List<ResolvedImport>();
+        var finalModelOf = Models(final);
         foreach (var (node, (name, origin, kind)) in resolved.OrderBy(kv => kv.Key.SyntaxTree.FilePath, StringComparer.Ordinal).ThenBy(kv => kv.Key.SpanStart))
         {
             var span = node.GetLocation().GetLineSpan();
             int line = span.StartLinePosition.Line + 1, col = span.StartLinePosition.Character + 1;
-            var info = final.GetSemanticModel(node.SyntaxTree).GetSymbolInfo(node);
+            var info = finalModelOf(node.SyntaxTree).GetSymbolInfo(node);
             var symbol = info.Symbol;
             // Overload resolution can stay open when an argument comes from a source generator, which
             // does not run here. The import is still right when every candidate has the same origin.
@@ -231,10 +239,14 @@ public static class AutoImportResolver
         }
 
         // Tidak ada ikatan lama yang boleh berubah makna (LAI-004, LAI0006).
-        foreach (var (node, before) in baseline)
+        var rebound = baseline.AsParallel().AsOrdered().SelectMany(names =>
         {
-            var after = Key(final.GetSemanticModel(node.SyntaxTree).GetSymbolInfo(node).Symbol);
-            if (after == before) continue;
+            var model = final.GetSemanticModel(names.Tree);
+            var key = Keys();
+            return names.Bindings.Select(b => (b.Node, b.Key, After: key(model.GetSymbolInfo(b.Node).Symbol))).Where(b => b.After != b.Key).ToList();
+        }).ToList();
+        foreach (var (node, before, after) in rebound)
+        {
             var span = node.GetLocation().GetLineSpan();
             diagnostics.Add(new(LaiIds.WouldChangeBinding, LaiSeverity.Error,
                 $"Automatic import would change the binding of '{node.Identifier.ValueText}', which is already valid (before: {before}; after: {after ?? "ambiguous"}). Nothing was written.",
@@ -266,6 +278,14 @@ public static class AutoImportResolver
         }).ToList();
     }
 
+    private static bool IsUnbound(string id) => id is "CS0103" or "CS0246" or "CS1061";
+
+    private static Func<SyntaxTree, SemanticModel> Models(CSharpCompilation compilation)
+    {
+        var models = new Dictionary<SyntaxTree, SemanticModel>();
+        return tree => models.TryGetValue(tree, out var model) ? model : models[tree] = compilation.GetSemanticModel(tree);
+    }
+
     private static CSharpCompilation WithGenerated(
         CSharpCompilation original, CSharpParseOptions parseOptions,
         IEnumerable<string> aliasLines, IEnumerable<string> staticImports, IEnumerable<string> namespaceImports)
@@ -286,22 +306,26 @@ public static class AutoImportResolver
         return sb.ToString();
     }
 
-    private static Dictionary<SimpleNameSyntax, string> SnapshotBindings(CSharpCompilation compilation)
-    {
-        var result = new Dictionary<SimpleNameSyntax, string>();
-        foreach (var tree in compilation.SyntaxTrees)
+    private static List<(SyntaxTree Tree, List<(SimpleNameSyntax Node, string Key)> Bindings)> SnapshotBindings(CSharpCompilation compilation) =>
+        compilation.SyntaxTrees.AsParallel().AsOrdered().Select(tree =>
         {
+            var result = new List<(SimpleNameSyntax, string)>();
             var model = compilation.GetSemanticModel(tree);
-            foreach (var node in tree.GetRoot().DescendantNodes().OfType<SimpleNameSyntax>())
+            var keyOf = Keys();
+            foreach (var node in tree.GetRoot().DescendantNodes(n => n is not UsingDirectiveSyntax).OfType<SimpleNameSyntax>())
             {
                 if (node.Parent is MemberAccessExpressionSyntax access && access.Name == node) continue;
                 if (node.Parent is QualifiedNameSyntax qualified && qualified.Right == node) continue;
-                if (node.Ancestors().OfType<UsingDirectiveSyntax>().Any()) continue;
-                var key = Key(model.GetSymbolInfo(node).Symbol);
-                if (key is not null) result[node] = key;
+                if (keyOf(model.GetSymbolInfo(node).Symbol) is { } key) result.Add((node, key));
             }
-        }
-        return result;
+            return (tree, result);
+        }).ToList();
+
+    /// <summary><see cref="Key"/> that remembers: the same few symbols are named over and over in a file.</summary>
+    private static Func<ISymbol?, string?> Keys()
+    {
+        var known = new Dictionary<ISymbol, string?>(SymbolEqualityComparer.Default);
+        return symbol => symbol is null ? null : known.TryGetValue(symbol, out var key) ? key : known[symbol] = Key(symbol);
     }
 
     private static string? Key(ISymbol? symbol) =>

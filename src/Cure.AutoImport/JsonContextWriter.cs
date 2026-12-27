@@ -95,7 +95,15 @@ public static class JsonContextWriter
             Attribute(sb, $"global::System.Collections.Generic.List<{builtIn}>", null);
             Attribute(sb, $"global::System.Collections.Generic.IEnumerable<{builtIn}>", null);
         }
-        if (web) Attribute(sb, "global::System.Collections.Generic.Dictionary<string, string>", null);
+        if (web)
+        {
+            Attribute(sb, "global::System.Collections.Generic.Dictionary<string, string>", null);
+            // What Results.Problem, Results.ValidationProblem and the built-in validation write. Without
+            // these two the native program answers 500 where it meant to say what was wrong.
+            // Named, so that a record of yours may be called ProblemDetails too.
+            Attribute(sb, "global::Microsoft.AspNetCore.Mvc.ProblemDetails", "CureProblemDetails");
+            Attribute(sb, "global::Microsoft.AspNetCore.Http.HttpValidationProblemDetails", "CureValidationProblemDetails");
+        }
 
         // The JSON generator names each type by its simple name. Two records with the same simple
         // name in different namespaces need explicit, distinct names.
