@@ -110,6 +110,30 @@ public class AddCommandTests
         Assert.Null(AddCommand.NewestFor("{\"other\":1}", "X.Y", 10));
     }
 
+    [Fact]
+    public void Only_the_vulnerable_packages_that_came_with_the_new_one_are_replaced()
+    {
+        const string assets = """
+            {"targets":{"net10.0":{
+              "New/8.0.0":{"dependencies":{"Middle":"1.0.0"}},
+              "Middle/1.0.0":{"dependencies":{"Deep":"10.0.15","New":"8.0.0"}},
+              "Deep/10.0.15":{},
+              "Older/2.0.0":{"dependencies":{"Elsewhere":"3.0.0"}},
+              "Elsewhere/3.0.0":{}}}}
+            """;
+        const string list = """
+            {"version":1,"projects":[{"path":"a.csproj","frameworks":[{"framework":"net10.0",
+              "topLevelPackages":[{"id":"New","resolvedVersion":"8.0.0"}],
+              "transitivePackages":[{"id":"Elsewhere","resolvedVersion":"3.0.0"},{"id":"deep","resolvedVersion":"10.0.15"}]}]}]}
+            """;
+        Assert.Equal(new[] { ("deep", new Version(10, 0, 15)) }, AddCommand.VulnerableBelow(list, assets, "new"));
+        Assert.Equal(new[] { ("Elsewhere", new Version(3, 0, 0)) }, AddCommand.VulnerableBelow(list, assets, "Older"));
+        // The answer of the SDK when nothing is wrong, and answers that are no answer.
+        Assert.Empty(AddCommand.VulnerableBelow("""{"projects":[{"path":"a.csproj"}]}""", assets, "New"));
+        Assert.Empty(AddCommand.VulnerableBelow("no answer", assets, "New"));
+        Assert.Empty(AddCommand.VulnerableBelow(list, "{}", "New"));
+    }
+
     private static async Task<(int Code, string Out, string Err)> Run(params string[] args)
     {
         var o = new StringWriter();

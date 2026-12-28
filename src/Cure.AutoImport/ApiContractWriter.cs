@@ -44,7 +44,7 @@ public static partial class ApiContractWriter
             .Select(s => CSharpSyntaxTree.ParseText(s.Text, parseOptions, s.Path, Encoding.UTF8))
             .ToList();
         var compilation = CSharpCompilation.Create(request.AssemblyName, trees, request.References,
-            new CSharpCompilationOptions(OutputKind.ConsoleApplication, nullableContextOptions: NullableContextOptions.Enable));
+            new CSharpCompilationOptions(OutputKind.ConsoleApplication, nullableContextOptions: NullableContextOptions.Annotations));
 
         var types = new TypeTable();
         var diagnostics = new List<LaiDiagnostic>();

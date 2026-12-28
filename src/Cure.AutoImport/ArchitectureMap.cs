@@ -150,7 +150,7 @@ public static partial class WiringWriter
 
         private void ReadEndpoints(SyntaxTree tree, HashSet<string> known, List<MapEndpoint> endpoints, HashSet<INamedTypeSymbol> carried)
         {
-            var model = compilation.GetSemanticModel(tree);
+            var model = reader.ModelOf(tree);
             foreach (var call in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
             {
                 if (call.Expression is not MemberAccessExpressionSyntax access) continue;
@@ -262,7 +262,7 @@ public static partial class WiringWriter
             var models = new HashSet<INamedTypeSymbol>(carried, SymbolEqualityComparer.Default);
             foreach (var tree in own)
             {
-                var model = compilation.GetSemanticModel(tree);
+                var model = reader.ModelOf(tree);
                 foreach (var declaration in tree.GetRoot().DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
                     if (declaration is RecordDeclarationSyntax or EnumDeclarationSyntax or StructDeclarationSyntax && model.GetDeclaredSymbol(declaration) is { } type) models.Add(type);
             }

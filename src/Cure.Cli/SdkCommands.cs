@@ -210,13 +210,14 @@ public static partial class SdkCommands
         return sdk;
     }
 
-    internal static Task<int> RunAsync(List<string> sdkArgs, CureConsole console, CancellationToken ct, string failure, string nextStep)
-        => RunSdkAsync(sdkArgs, console, ct, failure, nextStep);
+    /// <param name="onLine">Sees every line as well; it is printed either way.</param>
+    internal static Task<int> RunAsync(List<string> sdkArgs, CureConsole console, CancellationToken ct, string failure, string nextStep, Action<string>? onLine = null)
+        => RunSdkAsync(sdkArgs, console, ct, failure, nextStep, onLine);
 
-    private static async Task<int> RunSdkAsync(List<string> sdkArgs, CureConsole console, CancellationToken ct, string failure, string nextStep)
+    private static async Task<int> RunSdkAsync(List<string> sdkArgs, CureConsole console, CancellationToken ct, string failure, string nextStep, Action<string>? onLine = null)
     {
         console.Detail(ProcessRunner.Describe("dotnet", sdkArgs));
-        var result = await ProcessRunner.RunAsync("dotnet", sdkArgs, onLine: console.Plain, cancellationToken: ct).ConfigureAwait(false);
+        var result = await ProcessRunner.RunAsync("dotnet", sdkArgs, onLine: line => { console.Plain(line); onLine?.Invoke(line); }, cancellationToken: ct).ConfigureAwait(false);
         if (!result.Started)
         {
             console.Error(L.T("The .NET SDK ('dotnet') was not found on PATH.", "SDK .NET ('dotnet') tidak ditemukan di PATH."),

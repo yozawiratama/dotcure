@@ -149,11 +149,7 @@ public static class AddCommand
         if (!chosenByUser && FollowsDotNet(r.PackageId!)
             && await EnvironmentProbe.ReadProjectAsync(project, ct).ConfigureAwait(false) is { } facts && DotNetVersion(facts.TargetFramework) is { } dotnet)
         {
-            var search = new List<string> { "package", "search", r.PackageId!, "--exact-match", "--format", "json" };
-            int source = reader.Passthrough.ToList().FindIndex(a => a is "--source" or "-s");
-            if (source >= 0 && source + 1 < reader.Passthrough.Count) { search.Add("--source"); search.Add(reader.Passthrough[source + 1]); }
-            var answer = await ProcessRunner.RunAsync("dotnet", search, workingDirectory: Path.GetDirectoryName(Path.GetFullPath(project)), cancellationToken: ct).ConfigureAwait(false);
-            version = answer.ExitCode == 0 ? NewestFor(string.Join("\n", answer.Output), r.PackageId!, dotnet) : null;
+            version = await SearchAsync(project, r.PackageId!, dotnet, reader.Passthrough, ct).ConfigureAwait(false);
             if (version is null)
             {
                 // The newest version may be for a later .NET: say so instead of adding it.
@@ -168,8 +164,86 @@ public static class AddCommand
         sdkArgs.Add(r.PackageId!);
         if (version is not null) { sdkArgs.Add("--version"); sdkArgs.Add(version); }
         sdkArgs.AddRange(reader.Passthrough);
-        return await SdkCommands.RunAsync(sdkArgs, console, ct,
+        bool vulnerable = false;
+        int code = await SdkCommands.RunAsync(sdkArgs, console, ct,
             L.T("The package was not added.", "Paket tidak ditambahkan."),
-            L.T("read the NuGet message above; check the id and the version.", "baca pesan NuGet di atas; periksa id dan versinya.")).ConfigureAwait(false);
+            L.T("read the NuGet message above; check the id and the version.", "baca pesan NuGet di atas; periksa id dan versinya."),
+            line => vulnerable |= line.Contains("NU190", StringComparison.Ordinal)).ConfigureAwait(false);
+        if (code == 0 && vulnerable) await LiftVulnerableAsync(project, r.PackageId!, reader.Passthrough, console, ct).ConfigureAwait(false);
+        return code;
+    }
+
+    private static async Task<string?> SearchAsync(string project, string packageId, int major, IReadOnlyList<string> passthrough, CancellationToken ct)
+    {
+        var search = new List<string> { "package", "search", packageId, "--exact-match", "--format", "json" };
+        int source = passthrough.ToList().FindIndex(a => a is "--source" or "-s");
+        if (source >= 0 && source + 1 < passthrough.Count) { search.Add("--source"); search.Add(passthrough[source + 1]); }
+        var answer = await ProcessRunner.RunAsync("dotnet", search, workingDirectory: Path.GetDirectoryName(Path.GetFullPath(project)), cancellationToken: ct).ConfigureAwait(false);
+        return answer.ExitCode == 0 ? NewestFor(string.Join("\n", answer.Output), packageId, major) : null;
+    }
+
+    /// <summary>
+    /// The new package may bring along another one with a known security hole. When that one has a newer version
+    /// with the same major number, the project asks for it by name; every change is said on screen.
+    /// </summary>
+    private static async Task LiftVulnerableAsync(string project, string packageId, IReadOnlyList<string> passthrough, CureConsole console, CancellationToken ct)
+    {
+        string directory = Path.GetDirectoryName(Path.GetFullPath(project))!;
+        string assets = Path.Combine(directory, "obj", "project.assets.json");
+        if (!File.Exists(assets)) return;
+        var list = await ProcessRunner.RunAsync("dotnet", new[] { "list", project, "package", "--vulnerable", "--include-transitive", "--format", "json" }, workingDirectory: directory, cancellationToken: ct).ConfigureAwait(false);
+        if (list.ExitCode != 0) return;
+        foreach (var (id, current) in VulnerableBelow(string.Join("\n", list.Output), await File.ReadAllTextAsync(assets, ct).ConfigureAwait(false), packageId))
+        {
+            var newest = await SearchAsync(project, id, current.Major, passthrough, ct).ConfigureAwait(false);
+            if (newest is null || Version.Parse(newest) <= current)
+            {
+                console.Plain(L.T($"{packageId} brings {id} {current}, which has a known security hole. There is no newer {current.Major}.x to take instead.",
+                    $"{packageId} membawa {id} {current} yang punya celah keamanan. Belum ada {current.Major}.x yang lebih baru sebagai gantinya."));
+                continue;
+            }
+            console.Plain(L.T($"{packageId} brings {id} {current}, which has a known security hole: adding {id} {newest} to the project instead.",
+                $"{packageId} membawa {id} {current} yang punya celah keamanan: {id} {newest} ditambahkan ke proyek sebagai gantinya."));
+            await SdkCommands.RunAsync(new List<string> { "add", project, "package", id, "--version", newest }, console, ct,
+                L.T($"{packageId} was added, but {id} was not replaced.", $"{packageId} sudah ditambahkan, tetapi {id} tidak terganti."),
+                L.T("read the NuGet message above.", "baca pesan NuGet di atas.")).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// The packages with a known hole that <paramref name="packageId"/> brings along, directly or through others.
+    /// What the project had for another reason is not this command's business.
+    /// </summary>
+    /// <param name="listJson">'dotnet list package --vulnerable --include-transitive --format json'.</param>
+    /// <param name="assetsJson">obj/project.assets.json, where NuGet writes which package asked for which.</param>
+    public static IReadOnlyList<(string Id, Version Version)> VulnerableBelow(string listJson, string assetsJson, string packageId)
+    {
+        int start = listJson.IndexOf('{');
+        if (start < 0) return Array.Empty<(string, Version)>();
+        try
+        {
+            var asks = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            using var assets = JsonDocument.Parse(assetsJson);
+            foreach (var library in assets.RootElement.GetProperty("targets").EnumerateObject().SelectMany(t => t.Value.EnumerateObject()))
+            {
+                string id = library.Name.Split('/')[0];
+                if (!asks.TryGetValue(id, out var names)) asks[id] = names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (library.Value.TryGetProperty("dependencies", out var dependencies)) names.UnionWith(dependencies.EnumerateObject().Select(d => d.Name));
+            }
+            var below = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var open = new Stack<string>([packageId]);
+            while (open.TryPop(out var id))
+                foreach (var name in asks.GetValueOrDefault(id) ?? [])
+                    if (below.Add(name)) open.Push(name);
+
+            using var list = JsonDocument.Parse(listJson[start..]);
+            return list.RootElement.GetProperty("projects").EnumerateArray()
+                .Where(p => p.TryGetProperty("frameworks", out _)).SelectMany(p => p.GetProperty("frameworks").EnumerateArray())
+                .Where(f => f.TryGetProperty("transitivePackages", out _)).SelectMany(f => f.GetProperty("transitivePackages").EnumerateArray())
+                .Select(p => (Id: p.GetProperty("id").GetString()!, Version: Version.TryParse(p.GetProperty("resolvedVersion").GetString(), out var v) ? v : null))
+                .Where(p => p.Version is not null && below.Contains(p.Id))
+                .Select(p => (p.Id, p.Version!)).Distinct().OrderBy(p => p.Id, StringComparer.Ordinal).ToList();
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { return Array.Empty<(string, Version)>(); }
     }
 }
