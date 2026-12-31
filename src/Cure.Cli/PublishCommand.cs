@@ -6,7 +6,7 @@ namespace Cure.Cli;
 public static class PublishCommand
 {
     private static readonly string[] ValueOptions =
-        { "target", "profile", "mode", "quality", "opt", "package", "allow-fallback", "project", "output" };
+        { "target", "profile", "mode", "quality", "opt", "cpu", "package", "allow-fallback", "project", "output" };
     private static readonly string[] FlagOptions =
         { "ready-to-run", "trim", "no-trim", "no-compress", "invariant-globalization", "build-image", "save-baseline", "cross" };
 
@@ -71,6 +71,29 @@ public static class PublishCommand
             console.Error(L.T($"Unknown --opt '{optText}'.", $"--opt '{optText}' tidak dikenal."), L.T("choose: size, balanced, speed.", "pilih: size, balanced, speed."));
             return null;
         }
+        CpuTarget? cpu = null;
+        if (reader.Value("cpu") is { } cpuText)
+        {
+            if (!Names.TryParseCpu(cpuText, out var chosen))
+            {
+                console.Error(L.T($"Unknown --cpu '{cpuText}'.", $"--cpu '{cpuText}' tidak dikenal."), L.T("choose: baseline, v3, native.", "pilih: baseline, v3, native."));
+                return null;
+            }
+            if (chosen == CpuTarget.V3 && target!.Architecture != "x64")
+            {
+                console.Error(L.T($"--cpu v3 is a level of x64 processors; the target is {target.Rid}.", $"--cpu v3 adalah tingkat prosesor x64; targetnya {target.Rid}."),
+                    L.T("leave --cpu out, or use --cpu native on a machine like the target.", "hapus --cpu, atau pakai --cpu native di mesin yang sama dengan target."));
+                return null;
+            }
+            if (chosen == CpuTarget.Native && target!.Architecture != HostInfo.Current.Architecture)
+            {
+                console.Error(L.T($"--cpu native means this machine's processor ({HostInfo.Current.Architecture}); the target is {target.Rid}.", $"--cpu native berarti prosesor mesin ini ({HostInfo.Current.Architecture}); targetnya {target.Rid}."),
+                    L.T("publish on a machine like the target, or leave --cpu out.", "publish di mesin yang sama dengan target, atau hapus --cpu."));
+                return null;
+            }
+            if (mode == DeploymentMode.NativeAot) cpu = chosen;
+            else console.Warn(L.T("--cpu ignored: outside NativeAOT the JIT already compiles for the processor it runs on.", "--cpu diabaikan: di luar NativeAOT, JIT sudah mengompilasi untuk prosesor tempatnya berjalan."));
+        }
         if (reader.Value("package") is { } packageText)
         {
             if (!Names.TryParsePackage(packageText, out var named))
@@ -120,6 +143,7 @@ public static class PublishCommand
             Mode = mode,
             Quality = quality,
             Optimization = opt,
+            Cpu = cpu,
             Package = package,
             ReadyToRun = reader.Flag("ready-to-run"),
             Trim = !reader.Flag("no-trim"),

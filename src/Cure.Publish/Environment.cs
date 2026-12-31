@@ -12,7 +12,7 @@ public sealed record ProbeResult(ProbeStatus Status, int ExitCode = 0, string? O
     public bool Works => Status == ProbeStatus.Works;
 }
 
-public sealed record ProjectFacts(string AssemblyName, string Version, string TargetFramework);
+public sealed record ProjectFacts(string AssemblyName, string Version, string TargetFramework, string InstructionSet = "");
 
 /// <summary>Fakta proyek dan lingkungan, ditanyakan ke SDK resmi (bukan ditebak).</summary>
 public static partial class EnvironmentProbe
@@ -22,7 +22,7 @@ public static partial class EnvironmentProbe
         var result = await ProcessRunner.RunAsync("dotnet", new[]
         {
             "msbuild", projectPath, "-nologo",
-            "-getProperty:AssemblyName", "-getProperty:Version", "-getProperty:TargetFramework",
+            "-getProperty:AssemblyName", "-getProperty:Version", "-getProperty:TargetFramework", "-getProperty:IlcInstructionSet",
         }, cancellationToken: ct).ConfigureAwait(false);
         if (result.ExitCode != 0) return null;
         var json = string.Join("\n", result.Output);
@@ -35,7 +35,8 @@ public static partial class EnvironmentProbe
             return new ProjectFacts(
                 props.GetProperty("AssemblyName").GetString() ?? "",
                 props.GetProperty("Version").GetString() ?? "",
-                props.GetProperty("TargetFramework").GetString() ?? "");
+                props.GetProperty("TargetFramework").GetString() ?? "",
+                props.GetProperty("IlcInstructionSet").GetString() ?? "");
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
         {

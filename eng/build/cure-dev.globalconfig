@@ -11,6 +11,7 @@ dotnet_diagnostic.CURE2001.severity = warning
 dotnet_diagnostic.CURE3001.severity = suggestion
 dotnet_diagnostic.CURE3002.severity = error
 dotnet_diagnostic.CA2016.severity = suggestion
+dotnet_diagnostic.CURE5001.severity = suggestion
 
 # Unused code: seen while you work, refused at publish
 dotnet_diagnostic.IDE0005.severity = warning

@@ -245,6 +245,18 @@ public sealed class PublishRunner
         "OpenSSL (libssl) MUST be present on the target when the application uses cryptography, hashing, HTTPS, or TLS: without it the process stops at first use. "
         + "It is loaded at run time, so it does not show up in the ldd dependency list.";
 
+    public static string InstructionSetOf(PublishRequest request, ProjectFacts facts) =>
+        request.Cpu is { } cpu ? Names.Of(cpu) : facts.InstructionSet.Length > 0 ? facts.InstructionSet : Names.Of(CpuTarget.Baseline);
+
+    /// <summary>What the target's processor must have; null when every supported one will do.</summary>
+    public static string? CpuAssumption(string? instructionSet) => instructionSet switch
+    {
+        null or "baseline" => null,
+        "x86-64-v3" => "The processor MUST support x86-64-v3 (AVX2, BMI, FMA; Intel since 2013, AMD since 2015): on an older one, or in a virtual machine that hides these, the program stops at startup.",
+        "native" => "The processor MUST support everything the build machine's processor does: the program was compiled for that one and stops at startup on an older one.",
+        _ => $"The processor MUST support '{instructionSet}' (IlcInstructionSet in the project file): without it the program stops at startup.",
+    };
+
     private bool IsCross(PublishRequest request, DeploymentMode mode) =>
         request.Cross && mode == DeploymentMode.NativeAot && _host.Os != request.Target.Os;
 
@@ -335,6 +347,7 @@ public sealed class PublishRunner
             Trimming = PublishPlanner.DescribeTrimming(request, mode),
             InvariantGlobalization = request.InvariantGlobalization,
             OptimizationPolicy = Names.Of(request.Optimization),
+            InstructionSet = mode == DeploymentMode.NativeAot ? InstructionSetOf(request, facts) : null,
             QualityProfile = Names.Of(request.Quality),
             PackageShape = Names.Of(request.Package),
             MainExecutableBytes = summary.MainExecutable,
@@ -347,6 +360,8 @@ public sealed class PublishRunner
             manifest.Artifacts.Add(new ManifestArtifact { Path = a.Path, Bytes = a.Size, Category = a.Category.ToString(), Sha256 = a.Sha256 });
         foreach (var i in attempt.Issues)
             manifest.CompatibilityWarnings.Add(new ManifestIssue { Code = i.Code, Message = i.Message, Origin = i.Origin });
+
+        if (CpuAssumption(manifest.InstructionSet) is { } cpu) manifest.AbiAssumptions.Add(cpu);
 
         // Asumsi ABI: dibedakan mana yang terukur dan mana yang hanya dideklarasikan.
         if (target.Os == "linux")

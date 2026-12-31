@@ -292,6 +292,45 @@ public class PublishTests
     }
 
     [Theory]
+    [InlineData("v3", "-p:IlcInstructionSet=x86-64-v3")]
+    [InlineData("x86-64-v3", "-p:IlcInstructionSet=x86-64-v3")]
+    [InlineData("baseline", "-p:IlcInstructionSet=")]
+    public void The_processor_is_a_choice_for_native(string cpu, string expected)
+    {
+        Assert.Contains(expected, PublishPlanner.BuildArguments(FromCli("--cpu", cpu), DeploymentMode.NativeAot));
+        // Not asked for: nothing is passed, so a value in the project file keeps working.
+        Assert.DoesNotContain(PublishPlanner.BuildArguments(FromCli(), DeploymentMode.NativeAot), a => a.Contains("IlcInstructionSet"));
+        Assert.Null(FromCli("--mode", "self-contained", "--cpu", cpu).Cpu);
+    }
+
+    [Theory]
+    [InlineData("win-x64", "avx9", "baseline, v3, native")]
+    [InlineData("linux-arm64", "v3", "x64")]
+    [InlineData("linux-arm", "native", "linux-arm")]
+    public void A_processor_that_cannot_be_meant_is_refused(string rid, string cpu, string expected)
+    {
+        var (console, _, err) = NewConsole();
+        Assert.Null(PublishCommand.BuildRequest(new[] { "--target", rid, "--cpu", cpu }, console, projectOverride: "App.csproj"));
+        Assert.Contains(expected, err.ToString());
+    }
+
+    [Theory]
+    [InlineData(null, "", "baseline", null)]
+    [InlineData("v3", "", "x86-64-v3", "AVX2")]
+    [InlineData("native", "", "native", "build machine")]
+    [InlineData(null, "avx2,bmi", "avx2,bmi", "'avx2,bmi'")]   // from the project file
+    [InlineData("baseline", "avx2,bmi", "baseline", null)]
+    public void The_manifest_says_which_processor_is_needed(string? cpu, string inProject, string recorded, string? assumption)
+    {
+        var request = cpu is null ? FromCli() : FromCli("--cpu", cpu);
+        string set = PublishRunner.InstructionSetOf(request, new ProjectFacts("App", "1.0", "net10.0", inProject));
+        Assert.Equal(recorded, set);
+        if (assumption is null) Assert.Null(PublishRunner.CpuAssumption(set));
+        else Assert.Contains(assumption, PublishRunner.CpuAssumption(set));
+        Assert.Null(PublishRunner.CpuAssumption(null));
+    }
+
+    [Theory]
     [InlineData("--mode", "self-contained")]
     [InlineData("--profile", "lean-self-contained")]
     public void Small_is_the_default_for_self_contained(params string[] args)
@@ -612,6 +651,8 @@ public class CliTests
     [InlineData("CS8602", "correctness")]
     [InlineData("CURE1001", "correctness")]
     [InlineData("CURE3001", "compatibility")]
+    [InlineData("CURE4001", "correctness")]   // used after it was given away: a defect, not a slow spot
+    [InlineData("CURE5001", "performance")]
     public void Findings_are_kept_in_separate_categories(string code, string category)
     {
         Assert.Equal(category, SdkCommands.Categorize(code));

@@ -300,6 +300,36 @@ await app.RunAsync();
     $mb = if ($r.Code -eq 0) { ShippedMB "$WorkDir\balanced" } else { 0 }
     Check "ukuran: --opt balanced melewati batas (kontrol negatif)" ($mb -gt $nativeLimit) "$mb MB"
 
+    # --- CureSort dan --cpu: program native sungguhan ------------------------------------------
+    Push-Location $WorkDir
+    Cure new console Sorted | Out-Null
+    Set-Content "$WorkDir\Sorted\Program.cs" @'
+using System.Runtime.Intrinsics.X86;
+
+var random = new Random(1);
+int[] data = [.. Enumerable.Range(0, 100_000).Select(_ => random.Next())];
+int[] expected = [.. data];
+Array.Sort(expected);
+CureSort.Sort(data);
+Console.WriteLine($"same={data.AsSpan().SequenceEqual(expected)} vector={System.Numerics.Vector<byte>.Count} avx2={Avx2.IsSupported}");
+'@
+    Set-Location "$WorkDir\Sorted"
+    $r = Cure build
+    Check "sort: Array.Sort pada int memberi saran, bukan peringatan" ($r.Code -eq 0 -and $r.Out -notmatch "warning CURE5001") "exit $($r.Code)"
+    $r = Cure publish --target win-x64
+    $out = & "artifacts\publish\win-x64\native-aot\Sorted.exe" | Out-String
+    $m = Get-Content "artifacts\publish\win-x64\native-aot\cure-publish.json" -Raw | ConvertFrom-Json
+    Check "sort: CureSort di program native sama dengan Array.Sort" ($r.Code -eq 0 -and $out -match "same=True") $out.Trim()
+    Check "cpu: bawaan tetap baseline" ($out -match "vector=16" -and $m.instructionSet -eq "baseline") "$($out.Trim()) / $($m.instructionSet)"
+    $r = Cure publish --target win-x64 --cpu v3
+    $out = & "artifacts\publish\win-x64\native-aot\Sorted.exe" | Out-String
+    $m = Get-Content "artifacts\publish\win-x64\native-aot\cure-publish.json" -Raw | ConvertFrom-Json
+    Check "cpu: --cpu v3 memakai vektor 32 byte dan manifest mencatat syaratnya" ($r.Code -eq 0 -and $out -match "same=True vector=32" -and $m.instructionSet -eq "x86-64-v3" -and ($m.abiAssumptions -join " ") -match "AVX2") "$($out.Trim()) / $($m.instructionSet)"
+    $r = Cure publish --target win-x64 --cpu native
+    $out = & "artifacts\publish\win-x64\native-aot\Sorted.exe" | Out-String
+    Check "cpu: --cpu native terbangun dan jalan di mesin ini" ($r.Code -eq 0 -and $out -match "same=True") "exit $($r.Code) $($out.Trim())"
+    Pop-Location
+
     Copy-Item (Join-Path $repo "samples\aot-incompatible") "$WorkDir\BadTrim" -Recurse
     Remove-Item "$WorkDir\BadTrim\bin", "$WorkDir\BadTrim\obj", "$WorkDir\BadTrim\artifacts" -Recurse -Force -ErrorAction SilentlyContinue
     Push-Location "$WorkDir\BadTrim"

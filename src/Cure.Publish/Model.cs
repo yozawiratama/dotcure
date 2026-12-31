@@ -6,6 +6,8 @@ namespace Cure.Publish;
 public enum DeploymentMode { NativeAot, SelfContained, FrameworkDependent }
 public enum QualityProfile { Dev, Production, Strict }
 public enum OptimizationPolicy { Size, Balanced, Speed }
+/// <summary>Which processors a native program is compiled for. Baseline: every one that .NET supports.</summary>
+public enum CpuTarget { Baseline, V3, Native }
 public enum PackageShape { Directory, SingleFile, Container }
 public enum TargetSupport { Declared, Candidate, Unvalidated }
 
@@ -20,6 +22,25 @@ public static class Names
 
     public static string Of(QualityProfile q) => q.ToString().ToLowerInvariant();
     public static string Of(OptimizationPolicy o) => o.ToString().ToLowerInvariant();
+
+    /// <summary>The value of IlcInstructionSet; also what the manifest records.</summary>
+    public static string Of(CpuTarget c) => c switch
+    {
+        CpuTarget.V3 => "x86-64-v3",
+        CpuTarget.Native => "native",
+        _ => "baseline",
+    };
+
+    public static bool TryParseCpu(string text, out CpuTarget cpu)
+    {
+        switch (text.ToLowerInvariant())
+        {
+            case "baseline": cpu = CpuTarget.Baseline; return true;
+            case "v3": case "x86-64-v3": cpu = CpuTarget.V3; return true;
+            case "native": cpu = CpuTarget.Native; return true;
+            default: cpu = default; return false;
+        }
+    }
 
     public static string Of(PackageShape p) => p switch
     {
@@ -282,6 +303,8 @@ public sealed record PublishRequest
     public QualityProfile Quality { get; init; } = QualityProfile.Production;
     /// <summary>Small is the default; speed over size is the choice that has to be asked for.</summary>
     public OptimizationPolicy Optimization { get; init; } = OptimizationPolicy.Size;
+    /// <summary>NativeAOT only; null leaves the choice to the project file.</summary>
+    public CpuTarget? Cpu { get; init; }
     public PackageShape Package { get; init; } = PackageShape.Directory;
     public bool ReadyToRun { get; init; }
     /// <summary>Self-contained only: leave out the code nothing reaches. NativeAOT always does.</summary>

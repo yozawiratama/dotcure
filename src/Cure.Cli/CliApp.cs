@@ -366,9 +366,13 @@ internal static class HelpText
               --mode <native|self-contained|framework-dependent>   default: native
               --quality <dev|production|strict>                    default: production
               --opt <size|balanced|speed>                          default: size
+              --cpu <baseline|v3|native>                           default: baseline (NativeAOT only)
               --package <dir|single-file|container>                default: dir; self-contained: single-file
               --profile <name>   bundles: lean-production, lean-native, lean-self-contained,
                                  lean-framework-dependent, lean-dev, lean-strict
+
+            --cpu v3 uses AVX2 and needs a processor from 2013 or later; native needs one like this
+            machine's. An older one stops the program at startup. Only code with Vector<T> gains.
 
             Other:
               --target <rid>              REQUIRED. Examples: linux-x64, linux-arm64, win-x64, linux-musl-x64
@@ -545,9 +549,13 @@ internal static class HelpText
               --mode <native|self-contained|framework-dependent>   default: native
               --quality <dev|production|strict>                    default: production
               --opt <size|balanced|speed>                          default: size
+              --cpu <baseline|v3|native>                           default: baseline (hanya NativeAOT)
               --package <dir|single-file|container>                default: dir; self-contained: single-file
               --profile <nama>   bundel: lean-production, lean-native, lean-self-contained,
                                  lean-framework-dependent, lean-dev, lean-strict
+
+            --cpu v3 memakai AVX2 dan butuh prosesor 2013 ke atas; native butuh yang seperti mesin ini.
+            Di prosesor lebih lama program berhenti saat start. Yang untung hanya kode dengan Vector<T>.
 
             Lainnya:
               --target <rid>              WAJIB. Contoh: linux-x64, linux-arm64, win-x64, linux-musl-x64

@@ -86,7 +86,8 @@ $jobs = foreach ($case in $cases) {
         elseif ($r.Code -eq 0 -and $kind -eq "worker") {
             $o = "$dir.out.txt"
             $s = Start-Process dotnet -ArgumentList "`"$dll`"" -PassThru -WindowStyle Hidden -RedirectStandardOutput $o
-            try { Start-Sleep 9 } finally { Stop-Process -Id $s.Id -Force -ErrorAction SilentlyContinue }
+            # Baris pertama datang 5 dtk setelah start; di mesin sibuk start-nya sendiri bisa lebih dari 4 dtk.
+            try { foreach ($try in 1..120) { Start-Sleep -Milliseconds 500; if ("$(Get-Content $o -Raw)" -match "Todo: 0") { break } } } finally { Stop-Process -Id $s.Id -Force -ErrorAction SilentlyContinue }
             Check "worker baru berjalan" ((Get-Content $o -Raw) -match "Todo: 0") (Get-Content $o -Raw)
         }
 

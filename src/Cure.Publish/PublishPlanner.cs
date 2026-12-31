@@ -28,6 +28,8 @@ public static class PublishPlanner
                 args.Add("-p:TrimmerSingleWarn=false");
                 if (r.Optimization == OptimizationPolicy.Size) args.Add("-p:OptimizationPreference=Size");
                 if (r.Optimization == OptimizationPolicy.Speed) args.Add("-p:OptimizationPreference=Speed");
+                // Baseline is written out as well: it has to win from a value in the project file.
+                if (r.Cpu is { } cpu) args.Add("-p:IlcInstructionSet=" + (cpu == CpuTarget.Baseline ? "" : Names.Of(cpu)));
                 break;
 
             case DeploymentMode.SelfContained:

@@ -7,6 +7,8 @@
          the project into obj/. Opt out with <CureJson>false</CureJson>.
       3. In web and worker projects, 'cure wire resolve' registers every [Service], [Worker] and [Endpoints]
          and checks that each service can be created. Opt out with <CureWire>false</CureWire>.
+      4. cure/CureSort.cs, a fast sort for numbers, is compiled into every project and trimmed away when it is not
+         used. Opt out with <CureSort>false</CureSort>.
     When the 'cure' CLI is missing the build FAILS with a clear message; it never silently reuses an old result.
     Import this file after Cure.AutoImport.targets.
   -->
@@ -34,6 +36,10 @@
   <ItemGroup Condition="'$(CureWire)' == 'true'">
     <!-- [Service], [Worker], [Endpoints]. Not compiled when CureWire is off: a mark nobody reads must not compile. -->
     <Compile Include="$(MSBuildThisFileDirectory)CureWire.cs" Link="cure\CureWire.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(CureSort)' != 'false' and '$(MSBuildProjectExtension)' == '.csproj'">
+    <Compile Include="$(MSBuildThisFileDirectory)CureSort.cs" Link="cure\CureSort.cs" />
   </ItemGroup>
 
   <Target Name="CureJsonResolve"

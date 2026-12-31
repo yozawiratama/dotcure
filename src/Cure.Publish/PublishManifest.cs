@@ -41,6 +41,9 @@ public sealed class PublishManifest
     public string Trimming { get; set; } = "";
     public bool InvariantGlobalization { get; set; }
     public string OptimizationPolicy { get; set; } = "";
+    /// <summary>NativeAOT only: "baseline" runs on every processor .NET supports, anything else needs a newer one.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? InstructionSet { get; set; }
     public string QualityProfile { get; set; } = "";
     public string PackageShape { get; set; } = "";
     public ContainerInfo? Container { get; set; }

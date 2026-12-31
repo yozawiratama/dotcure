@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- .NET biasa (JIT). Program.cs yang sama juga dibangun lewat `cure publish` oleh run.ps1. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\..\eng\build\CureSort.cs" Link="CureSort.cs" />
+  </ItemGroup>
+</Project>

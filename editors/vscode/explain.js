@@ -23,6 +23,8 @@ const EXPLAIN = {
   CURE4002: ['The task and the code that started it change the same thing at the same time, so the result depends on luck. Pass the data in, return a result, or use a thread-safe type.',
     'Task ini dan kode yang memulainya mengubah hal yang sama pada saat bersamaan, jadi hasilnya untung-untungan. Oper datanya, kembalikan hasil, atau pakai tipe yang aman untuk thread.'],
   CURE4003: ['The value was already disposed, so using it here fails or reads memory that belongs to someone else.', 'Nilai ini sudah di-dispose, jadi memakainya di sini gagal atau membaca memori milik yang lain.'],
+  CURE5001: ['A native program calls a delegate for every comparison here. `CureSort.Sort` gives the same order and is faster, most of all on long data; it borrows a second buffer of the same size. Worth it only where sorting takes time.',
+    'Program native memanggil delegate untuk tiap perbandingan di sini. `CureSort.Sort` memberi urutan yang sama dan lebih cepat, terutama untuk data panjang; ia meminjam buffer kedua sebesar datanya. Berguna hanya di tempat yang pengurutannya memakan waktu.'],
   LAI0001: ['Cure found one place this name can come from and imported it.', 'Cure menemukan satu asal untuk nama ini dan mengimpornya.'],
   LAI0002: ['Several namespaces have this name, and Cure does not guess. Pick one with the light bulb, or write its full name.',
     'Beberapa namespace punya nama ini, dan Cure tidak menebak. Pilih satu lewat ikon lampu, atau tulis nama lengkapnya.'],

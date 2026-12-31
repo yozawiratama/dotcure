@@ -19,6 +19,7 @@ dotnet_diagnostic.CURE3002.severity = error
 
 # Performance heuristics stay suggestions: not every allocation is a build failure.
 dotnet_analyzer_diagnostic.category-Performance.severity = suggestion
+dotnet_diagnostic.CURE5001.severity = suggestion
 
 # Unused code is a defect, not a style: it hides mistakes and does nothing
 dotnet_diagnostic.CS0162.severity = error
