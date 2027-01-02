@@ -41,7 +41,7 @@ test('publishArgs: fallback hanya dari native dan hanya bila diminta', () => {
 
 test('explainExit mengenal kode keluar cure', () => {
   assert.match(logic.explainExit('publish', 3), /NativeAOT/);
-  assert.match(logic.explainExit('publish', 4), /cross operating systems/);
+  assert.match(logic.explainExit('publish', 4), /glibc is older/);
   assert.match(logic.explainExit('publish', 99), /unknown code/);
 });
 

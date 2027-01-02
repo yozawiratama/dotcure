@@ -212,7 +212,7 @@ public static class NativeToolchain
                     L.T($"--cross cannot produce '{target.Rid}' from host '{host.Rid}': it is proven only for linux-x64 (glibc) from a Windows x64 host.", $"--cross tidak bisa menghasilkan '{target.Rid}' dari host '{host.Rid}': baru terbukti untuk linux-x64 (glibc) dari host Windows x64."),
                     L.T($"run the publish on a {target.Os} host, or choose --mode self-contained.", $"jalankan publish di host {target.Os}, atau pilih --mode self-contained."),
                     warnings);
-            warnings.Add(L.T($"EXPERIMENTAL cross-OS NativeAOT: linking for {target.Rid} with {CrossToolchain.Describe(host)}, downloaded from NuGet for this publish only. Symbols are not stripped, and the glibc baseline is the toolchain's choice.", $"EKSPERIMENTAL NativeAOT lintas OS: link untuk {target.Rid} memakai {CrossToolchain.Describe(host)}, diunduh dari NuGet hanya untuk publish ini. Simbol tidak dipisahkan, dan versi dasar glibc ditentukan toolchain."));
+            warnings.Add(L.T($"EXPERIMENTAL cross-OS NativeAOT: linking for {target.Rid} with {CrossToolchain.Describe(host)}, downloaded from NuGet for this publish only. The program carries no debug symbols and no separate symbol file.", $"EKSPERIMENTAL NativeAOT lintas OS: link untuk {target.Rid} memakai {CrossToolchain.Describe(host)}, diunduh dari NuGet hanya untuk publish ini. Programnya tanpa simbol debug, dan tidak ada berkas simbol terpisah."));
             return new ToolchainCheck(true, null, null, warnings);
         }
         if (host.Os != target.Os)
@@ -261,6 +261,22 @@ public static class CrossToolchain
         $"    <PackageReference Include=\"PublishAotCross\" Version=\"{PublishAotCrossVersion}\" PrivateAssets=\"all\" />\n" +
         $"    <PackageReference Include=\"{ZigPackage(host)}\" Version=\"{ZigToolsetVersion}\" PrivateAssets=\"all\" IncludeAssets=\"runtime; build; native; contentfiles; analyzers; buildtransitive\" />\n" +
         "  </ItemGroup>\n" +
+        "  <!-- The SDK strips with objcopy, which Windows does not have: the linker does it instead. -->\n" +
+        "  <Target Name=\"CureCrossSymbols\" BeforeTargets=\"SetupOSSpecificProps\">\n" +
+        "    <PropertyGroup Condition=\"'$(StripSymbols)' == 'true'\">\n" +
+        "      <_CureCrossStrip>true</_CureCrossStrip>\n" +
+        "      <StripSymbols>false</StripSymbols>\n" +
+        "    </PropertyGroup>\n" +
+        "  </Target>\n" +
+        // Last on the command line: the SDK's own debug option would win from an earlier one. PublishAotCross
+        // drops the SDK's pie option by its exact text; the quotes keep this one, so that the program is
+        // loaded at a random address, as it is when built on Linux.
+        "  <Target Name=\"CureCrossLink\" AfterTargets=\"SetupOSSpecificProps\" BeforeTargets=\"LinkNative\">\n" +
+        "    <ItemGroup>\n" +
+        "      <LinkerArg Include=\"-s\" Condition=\"'$(_CureCrossStrip)' == 'true'\" />\n" +
+        "      <LinkerArg Include=\"&quot;-pie&quot;\" Condition=\"'$(NativeLib)' == '' and '$(StaticExecutable)' != 'true' and '$(PositionIndependentExecutable)' != 'false'\" />\n" +
+        "    </ItemGroup>\n" +
+        "  </Target>\n" +
         "</Project>\n";
 
     /// <summary>Writes the targets file next to the project's obj folder and returns its path.</summary>
@@ -315,6 +331,8 @@ public sealed record PublishRequest
     public DeploymentMode? AllowFallback { get; init; }
     /// <summary>Link NativeAOT for another OS with the zig toolchain (experimental, opt-in).</summary>
     public bool Cross { get; init; }
+    /// <summary>The glibc on the server. Null: the project file decides, and without that nothing is refused.</summary>
+    public Version? Glibc { get; init; }
     public bool BuildContainerImage { get; init; }
     public bool SaveBaseline { get; init; }
     public string? ProfileName { get; init; }

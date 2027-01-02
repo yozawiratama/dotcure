@@ -1,12 +1,12 @@
 # Uji ujung-ke-ujung DotCure lewat CLI yang sebenarnya.
 # Pemakaian: pwsh eng/e2e.ps1 [-WorkDir <folder kosong>] [-SkipLinux] [-Parallel]
-# -Parallel menjalankan keenam bagian bersamaan, masing-masing di foldernya sendiri; pemeriksaannya sama.
+# -Parallel menjalankan ketujuh bagian bersamaan, masing-masing di foldernya sendiri; pemeriksaannya sama.
 # Setiap pemeriksaan adalah klaim yang bisa gagal; skrip keluar 1 bila ada yang gagal.
 param(
     [string]$WorkDir = (Join-Path ([System.IO.Path]::GetTempPath()) ("cure-e2e-" + [guid]::NewGuid().ToString("N").Substring(0, 8))),
     [switch]$SkipLinux,
     [switch]$Parallel,
-    [ValidateSet("all", "core", "shop", "imports", "web", "size", "unused")][string]$Part = "all",
+    [ValidateSet("all", "core", "shop", "imports", "web", "size", "unused", "linux")][string]$Part = "all",
     [switch]$NoBuild,
     [switch]$Keep
 )
@@ -42,7 +42,7 @@ if (-not $NoBuild) {
 }
 if ($Parallel) {
     New-Item -ItemType Directory -Force $WorkDir | Out-Null
-    $runs = foreach ($p in "core", "shop", "imports", "web", "size", "unused") {
+    $runs = foreach ($p in "core", "shop", "imports", "web", "size", "unused", "linux") {
         $a = @("-NoProfile", "-File", $PSCommandPath, "-NoBuild", "-Keep", "-Part", $p, "-WorkDir", (Join-Path $WorkDir $p))
         if ($SkipLinux) { $a += "-SkipLinux" }
         $log = Join-Path $WorkDir "$p.log"
@@ -343,6 +343,54 @@ Console.WriteLine($"same={data.AsSpan().SequenceEqual(expected)} vector={System.
     Pop-Location
 
     }
+    if (Want "linux") {
+    # --- rilis Linux dari Windows: glibc, celah paket ------------------------------------------
+    Push-Location $WorkDir
+    Cure new console Rilis | Out-Null
+    Set-Location "$WorkDir\Rilis"
+    Set-Content Program.cs @'
+using System.Security.Cryptography;
+double a = args.Length + 7.5;
+Console.WriteLine($"sisa {a % 2.25} pangkat {Math.Pow(a, 1.3):F3} {Convert.ToHexString(SHA256.HashData("cure"u8))[..8]}");
+'@
+    $out = "$WorkDir\rilis-linux"
+    $r = Cure publish --target linux-x64 --cross --glibc 2.36 --output $out
+    $m = if ($r.Code -eq 0) { Get-Content "$out\cure-publish.json" -Raw | ConvertFrom-Json }
+    Check "linux: --cross untuk server glibc 2.36 terbangun" ($r.Code -eq 0 -and $m.glibc.target -eq "2.36" -and [version]$m.glibc.required -le [version]"2.36") "exit $($r.Code), butuh $($m.glibc.required)"
+    Check "linux: simbol dibuang (di bawah 4 MB)" ($r.Code -eq 0 -and (Get-Item "$out\Rilis").Length -lt 4MB) "$([math]::Round((Get-Item "$out\Rilis" -ErrorAction Ignore).Length / 1MB, 2)) MB"
+    if ($SkipLinux) { Write-Host "LEWAT: menjalankan hasil --cross di WSL (-SkipLinux)" }
+    else {
+        $there = (wsl -e wslpath -a ($out -replace '\\', '/')).Trim()
+        $ran = (wsl -e "$there/Rilis" 2>&1 | ForEach-Object { "$_" }) -join " "
+        Check "linux: hasil --cross jalan di WSL" ($ran -match "sisa 0[.,]75 pangkat 13[.,]727 [0-9A-F]{8}") $ran
+        $high = (wsl -e sh -c "objdump -T '$there/Rilis' | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1") -replace "GLIBC_", ""
+        $kind = (wsl -e sh -c "readelf -hW '$there/Rilis' | grep Type") -join " "
+        Check "linux: glibc di manifest sama dengan objdump" ("$high".Trim() -eq $m.glibc.required) "$high / $($m.glibc.required)"
+        Check "linux: program dimuat di alamat acak (PIE)" ($kind -match "DYN") $kind.Trim()
+    }
+    $hash = (Get-FileHash "$out\Rilis").Hash
+    $r = Cure publish --target linux-x64 --cross --glibc 2.17 --output $out
+    Check "linux: server lebih lama = exit 4, sebabnya disebut, hasil lama utuh" ($r.Code -eq 4 -and $r.Out -match "needs glibc" -and $r.Out -match "pow" -and (Get-FileHash "$out\Rilis").Hash -eq $hash) "exit $($r.Code)"
+    $r = Cure publish --target win-x64 --glibc 2.36
+    Check "linux: --glibc untuk Windows = exit 2" ($r.Code -eq 2) "exit $($r.Code)"
+
+    $plain = Get-Content Rilis.csproj -Raw
+    $bad = $plain.Replace("</Project>", '<ItemGroup><PackageReference Include="Newtonsoft.Json" Version="12.0.1" /></ItemGroup><PropertyGroup><NuGetAudit>false</NuGetAudit></PropertyGroup></Project>')
+    Set-Content Rilis.csproj $bad
+    $r = Cure publish --target win-x64 --mode framework-dependent --output "$WorkDir\celah"
+    Check "celah paket: publish berhenti = exit 8 walau audit dimatikan proyek" ($r.Code -eq 8 -and $r.Out -match "GHSA-5crp-9r3c-p9vr" -and -not (Test-Path "$WorkDir\celah")) "exit $($r.Code)"
+    Set-Content Rilis.csproj $bad.Replace("</Project>", '<ItemGroup><NuGetAuditSuppress Include="https://github.com/advisories/GHSA-5crp-9r3c-p9vr" /></ItemGroup></Project>')
+    $r = Cure publish --target win-x64 --mode framework-dependent --output "$WorkDir\celah"
+    $m = if ($r.Code -eq 0) { Get-Content "$WorkDir\celah\cure-publish.json" -Raw | ConvertFrom-Json }
+    Check "celah paket: pengecualian resmi lolos dan tercatat" ($r.Code -eq 0 -and ($m.packageAudit.accepted -join " ") -match "GHSA-5crp-9r3c-p9vr" -and $m.packageAudit.status -eq "nothing-reported") "exit $($r.Code)"
+    Set-Content Rilis.csproj $plain
+    Set-Content nuget.config '<configuration><packageSources><clear /><add key="mati" value="https://127.0.0.1:9/v3/index.json" /></packageSources></configuration>'
+    $r = Cure publish --target win-x64 --mode framework-dependent --output "$WorkDir\offline"
+    $m = if ($r.Code -eq 0) { Get-Content "$WorkDir\offline\cure-publish.json" -Raw | ConvertFrom-Json }
+    Check "celah paket: daftar tidak terambil = jalan, tertulis tidak diperiksa" ($r.Code -eq 0 -and $m.packageAudit.status -eq "not-checked" -and $r.Out -match "NOT checked") "exit $($r.Code)"
+    Pop-Location
+
+    }
     if (Want "unused") {
     # --- kode mati: dibuang dari program, dan ditolak saat publish ---------------------------
     $r = Cure new worker DemoDead
@@ -474,6 +522,21 @@ public static class Unused
         finally { Stop-Process -Id $site.Id -Force -ErrorAction SilentlyContinue }
     }
     Check "full-stack: biner native menyajikan halaman, aset, API, publikasi; menolak origin asing dan traversal" ($probeCode -eq 0 -and $probe -match "probe: ok") (($probe -split "`n" | Where-Object { $_ -match "^FAIL" }) -join "; ")
+    # Folder di luar src/ dan public/ juga sumber halaman. Cap waktu hanya berubah bila halaman dibangun lagi.
+    $stamp = { (Get-Item web\dist\.cure-stamp).LastWriteTimeUtc.Ticks }
+    Cure build '-p:Configuration=Release' | Out-Null
+    $t0 = & $stamp; $r = Cure build '-p:Configuration=Release'; $t1 = & $stamp
+    New-Item -ItemType Directory web\bagian | Out-Null; Set-Content web\bagian\label.ts "export const label = 'a';"
+    (Get-Item web\bagian\label.ts).LastWriteTimeUtc = [datetime]::new(2020, 1, 1)
+    Cure build '-p:Configuration=Release' | Out-Null; $t2 = & $stamp
+    Set-Content web\bagian\label.ts "export const label = 'b';"
+    Cure build '-p:Configuration=Release' | Out-Null; $t3 = & $stamp
+    Remove-Item web\bagian -Recurse
+    Cure build '-p:Configuration=Release' | Out-Null; $t4 = & $stamp
+    Check "halaman: tanpa perubahan tidak dibangun lagi" ($r.Code -eq 0 -and $t0 -eq $t1)
+    Check "halaman: berkas baru (bertanggal lama), berubah, dan dihapus di folder mana pun = dibangun lagi" ($t2 -ne $t1 -and $t3 -ne $t2 -and $t4 -ne $t3)
+    $r = Cure publish --target win-x64 --mode framework-dependent
+    Check "halaman: publish selalu membangun ulang" ($r.Code -eq 0 -and (& $stamp) -ne $t4) "exit $($r.Code)"
     Set-Content Message.cs ((Get-Content Message.cs -Raw).Replace("record Message(string Text)", "record Message(string Body)"))
     Set-Content Program.cs ((Get-Content Program.cs -Raw).Replace("Text = Message.Limit(message.Text)", "Body = Message.Limit(message.Body)"))
     $r = Cure build '-p:Configuration=Release'

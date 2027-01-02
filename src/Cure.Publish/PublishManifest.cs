@@ -24,6 +24,10 @@ public sealed class PublishManifest
     /// <summary>Set only when NativeAOT was linked for another OS than the build host.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CrossToolchain { get; set; }
+    /// <summary>Linux with glibc only: what the files of this publish ask for, read from the files.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public GlibcInfo? Glibc { get; set; }
+    public PackageAuditInfo PackageAudit { get; set; } = new();
     public List<string> AbiAssumptions { get; set; } = new();
     public List<string> ExternalAssumptions { get; set; } = new();
 
@@ -59,6 +63,25 @@ public sealed class PublishManifest
     public CleanEnvironmentTest CleanEnvironmentTest { get; set; } = new();
     public List<string> PublishArguments { get; set; } = new();
     public string CreatedAtUtc { get; set; } = "";
+}
+
+public sealed class GlibcInfo
+{
+    /// <summary>The oldest glibc these files start on; null when no file asks for a version, or it could not be read.</summary>
+    public string? Required { get; set; }
+    public string? File { get; set; }
+    public List<string> Functions { get; set; } = new();
+    /// <summary>The version the server has, as given with --glibc or CureGlibc.</summary>
+    public string? Target { get; set; }
+    public List<string> Unreadable { get; set; } = new();
+}
+
+public sealed class PackageAuditInfo
+{
+    /// <summary>nothing-reported | not-checked</summary>
+    public string Status { get; set; } = "not-checked";
+    /// <summary>Known holes the project accepts: advisories in NuGetAuditSuppress, NU190x codes in NoWarn.</summary>
+    public List<string> Accepted { get; set; } = new();
 }
 
 public sealed class ContainerInfo

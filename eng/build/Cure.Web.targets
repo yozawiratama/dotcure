@@ -71,14 +71,33 @@
            Text="'npm $(_CureNpmInstall)' failed in web/ (code $(_CureNpmExit)). See the npm output above." />
   </Target>
 
-  <ItemGroup Condition="'$(CureWeb)' == 'true'">
-    <_CureWebInput Include="$(CureWebDir)src\**\*;$(CureWebDir)public\**\*;$(CureWebDir)index.html;$(CureWebDir)package.json;$(CureWebDir)vite.config.*;$(CureWebDir)tsconfig*.json;$(CureWebDir)svelte.config.*" />
-  </ItemGroup>
-
-  <Target Name="CureWebBuild"
+  <!--
+    Everything in the front-end folder counts as its source, whatever its folders are called. What does not:
+    output, packages, hidden folders, and C#. What the project leaves out counts only when the front end lives
+    in the project folder itself: a project with web/ leaves web/ out of its C# items. The list of names is
+    written to a file, so a deleted or renamed file counts too.
+  -->
+  <Target Name="CureWebInputs"
           AfterTargets="CureWebInstall;CureApiResolve"
           BeforeTargets="PrepareResources"
-          Inputs="@(_CureWebInput)"
+          Condition="'$(CureWeb)' == 'true' and '$(CureWebBundle)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_CureWebList>$(BaseIntermediateOutputPath)cure-web.inputs</_CureWebList>
+      <_CureWebLeftOut Condition="'$([MSBuild]::NormalizeDirectory(`$(CureWebDir)`))' == '$([MSBuild]::NormalizeDirectory(`$(MSBuildProjectDirectory)`))'">$(DefaultItemExcludes)</_CureWebLeftOut>
+    </PropertyGroup>
+    <ItemGroup>
+      <_CureWebInput Include="$(CureWebDir)**\*"
+                     Exclude="$(CureWebDir)dist\**;$(CureWebDir)**\node_modules\**;$(CureWebDir)**\.*\**;$(MSBuildProjectDirectory)\bin\**;$(MSBuildProjectDirectory)\obj\**;$(MSBuildProjectDirectory)\artifacts\**;$(MSBuildProjectDirectory)\cure\**;$(CureWebDir)**\*.cs;$(CureWebDir)**\*.csproj;$(CureWebDir)**\*.user;$(_CureWebLeftOut)" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_CureWebList)" Lines="@(_CureWebInput)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <!-- 'cure publish' asks for this: file dates can lie, for example after unpacking an archive. -->
+    <Delete Files="$(CureWebDir)dist\.cure-stamp" Condition="'$(CureWebFresh)' == 'true'" />
+  </Target>
+
+  <Target Name="CureWebBuild"
+          AfterTargets="CureWebInputs"
+          BeforeTargets="PrepareResources"
+          Inputs="@(_CureWebInput);$(_CureWebList)"
           Outputs="$(CureWebDir)dist\.cure-stamp"
           Condition="'$(CureWeb)' == 'true' and '$(CureWebBundle)' == 'true' and '$(DesignTimeBuild)' != 'true'">
     <Delete Files="$(CureWebDir)dist\.cure-stamp" />

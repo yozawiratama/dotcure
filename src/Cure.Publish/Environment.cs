@@ -12,7 +12,11 @@ public sealed record ProbeResult(ProbeStatus Status, int ExitCode = 0, string? O
     public bool Works => Status == ProbeStatus.Works;
 }
 
-public sealed record ProjectFacts(string AssemblyName, string Version, string TargetFramework, string InstructionSet = "");
+public sealed record ProjectFacts(string AssemblyName, string Version, string TargetFramework, string InstructionSet = "", string Glibc = "")
+{
+    /// <summary>Known security holes the project accepts; see <see cref="PackageAudit.Accepted"/>.</summary>
+    public IReadOnlyList<string> AcceptedHoles { get; init; } = Array.Empty<string>();
+}
 
 /// <summary>Fakta proyek dan lingkungan, ditanyakan ke SDK resmi (bukan ditebak).</summary>
 public static partial class EnvironmentProbe
@@ -21,8 +25,9 @@ public static partial class EnvironmentProbe
     {
         var result = await ProcessRunner.RunAsync("dotnet", new[]
         {
-            "msbuild", projectPath, "-nologo",
+            "msbuild", projectPath, "-nologo", "-p:Configuration=Release",
             "-getProperty:AssemblyName", "-getProperty:Version", "-getProperty:TargetFramework", "-getProperty:IlcInstructionSet",
+            "-getProperty:CureGlibc", "-getProperty:NoWarn", "-getItem:NuGetAuditSuppress", "-getItem:PackageReference",
         }, cancellationToken: ct).ConfigureAwait(false);
         if (result.ExitCode != 0) return null;
         var json = string.Join("\n", result.Output);
@@ -32,16 +37,29 @@ public static partial class EnvironmentProbe
         {
             using var doc = JsonDocument.Parse(json[start..]);
             var props = doc.RootElement.GetProperty("Properties");
+            var items = doc.RootElement.GetProperty("Items");
             return new ProjectFacts(
                 props.GetProperty("AssemblyName").GetString() ?? "",
                 props.GetProperty("Version").GetString() ?? "",
                 props.GetProperty("TargetFramework").GetString() ?? "",
-                props.GetProperty("IlcInstructionSet").GetString() ?? "");
+                props.GetProperty("IlcInstructionSet").GetString() ?? "",
+                (props.GetProperty("CureGlibc").GetString() ?? "").Trim())
+            {
+                AcceptedHoles = PackageAudit.Accepted(Values(items, "NuGetAuditSuppress", "Identity"),
+                    Values(items, "PackageReference", "NoWarn").Append(props.GetProperty("NoWarn").GetString() ?? "")),
+            };
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
         {
             return null;
         }
+    }
+
+    private static IEnumerable<string> Values(JsonElement items, string item, string metadata)
+    {
+        if (!items.TryGetProperty(item, out var list)) yield break;
+        foreach (var one in list.EnumerateArray())
+            if (one.TryGetProperty(metadata, out var value) && value.GetString() is { Length: > 0 } text) yield return text;
     }
 
     /// <summary>
@@ -128,18 +146,6 @@ public static partial class EnvironmentProbe
     /// <summary>wsl.exe kadang menulis UTF-16; buang NUL agar teks terbaca.</summary>
     public static string StripNul(string s) => s.Replace("\0", "", StringComparison.Ordinal);
 
-    [GeneratedRegex(@"(\d+\.\d+)\s*$")]
-    private static partial Regex TrailingVersion();
-
-    public static async Task<string?> GlibcVersionAsync(bool viaWsl)
-    {
-        var r = viaWsl
-            ? await ProcessRunner.RunAsync("wsl", new[] { "-e", "ldd", "--version" }).ConfigureAwait(false)
-            : await ProcessRunner.RunAsync("ldd", new[] { "--version" }).ConfigureAwait(false);
-        if (!r.Started || r.Output.Count == 0) return null;
-        var m = TrailingVersion().Match(StripNul(r.Output[0]));
-        return m.Success ? m.Groups[1].Value : null;
-    }
 }
 
 public sealed record NativeDependencyResult(string Discovery, List<string>? Libraries);

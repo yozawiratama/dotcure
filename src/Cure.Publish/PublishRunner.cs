@@ -98,6 +98,18 @@ public sealed class PublishRunner
             return new PublishOutcome(ExitCodes.BuildFailed, null, null);
         }
 
+        var server = request.Glibc;
+        if (server is null && facts.Glibc.Length > 0 && request.Target is { Os: "linux", Libc: "glibc" })
+        {
+            if (!Glibc.TryParse(facts.Glibc, out var named))
+            {
+                _console.Error(L.T($"CureGlibc '{facts.Glibc}' in the project file is not a glibc version.", $"CureGlibc '{facts.Glibc}' di berkas proyek bukan versi glibc."),
+                    L.T("write it as 2.36; 'ldd --version' on the server shows it.", "tulis seperti 2.36; 'ldd --version' di server menampilkannya."));
+                return new PublishOutcome(ExitCodes.Usage, null, null);
+            }
+            server = named;
+        }
+
         var mode = request.Mode;
         string? fallbackReason = null;
 
@@ -124,6 +136,7 @@ public sealed class PublishRunner
         }
 
         var attempt = await PublishOnceAsync(staged, mode, ct).ConfigureAwait(false);
+        if (RefusedForHoles(attempt)) return new PublishOutcome(ExitCodes.VulnerablePackage, null, null);
 
         if (mode == DeploymentMode.NativeAot && (attempt.ExitCode != 0 || attempt.Issues.Count > 0))
         {
@@ -176,6 +189,7 @@ public sealed class PublishRunner
                 _console.Plain(L.T("  trimming: off, because the code above would break when trimmed; the program is larger.", "  trimming: mati, karena kode di atas akan rusak bila di-trim; programnya lebih besar."));
             DeleteDirectory(staging);
             attempt = await PublishOnceAsync(staged, mode, ct).ConfigureAwait(false);
+            if (RefusedForHoles(attempt)) return new PublishOutcome(ExitCodes.VulnerablePackage, null, null);
         }
 
         if (attempt.ExitCode != 0)
@@ -198,9 +212,13 @@ public sealed class PublishRunner
             return new PublishOutcome(ExitCodes.AotIncompatible, null, null);
         }
 
+        var glibc = request.Target is { Os: "linux", Libc: "glibc" } ? Glibc.Scan(staging) : null;
+        if (glibc is not null && server is not null && RefusedForGlibc(glibc, server, IsCross(request, mode)))
+            return new PublishOutcome(ExitCodes.UnsupportedTarget, null, null);
+
         Promote(staging, request.OutputDirectory);
 
-        var manifest = await BuildManifestAsync(request, mode, fallbackReason, facts, attempt, ct).ConfigureAwait(false);
+        var manifest = await BuildManifestAsync(request, mode, fallbackReason, facts, attempt, glibc, server, ct).ConfigureAwait(false);
         var manifestPath = Path.Combine(request.OutputDirectory, ProductInfo.ManifestFileName);
         ManifestStore.Save(manifestPath, manifest);
 
@@ -217,6 +235,35 @@ public sealed class PublishRunner
         _console.Error(L.T($"The code has {places} unused part(s), named above; a publish refuses them.", $"Ada {places} bagian kode yang tidak terpakai, disebut di atas; publish menolaknya."),
             L.T("remove them. To drop a result on purpose write '_ = Call();'. To allow a rule, set its severity in .editorconfig, for example: dotnet_diagnostic.IDE0051.severity = warning",
                 "hapus. Untuk membuang hasil dengan sengaja tulis '_ = Panggil();'. Untuk mengizinkan satu aturan, atur di .editorconfig, misalnya: dotnet_diagnostic.IDE0051.severity = warning"));
+        return true;
+    }
+
+    /// <summary>A known security hole stops the publish, whether or not the build itself went well.</summary>
+    private bool RefusedForHoles(Attempt attempt)
+    {
+        var holes = PackageAudit.Vulnerable(attempt.Output);
+        if (holes.Count == 0) return false;
+        _console.Error(L.T($"{holes.Count} package(s) have a known security hole; nothing was published.", $"{holes.Count} paket punya celah keamanan yang sudah diketahui; tidak ada yang dipublish."),
+            L.T("take a newer version of each: 'cure add <name>@<version>' (for Microsoft.DotNet.ILCompiler, update the .NET SDK). To accept one hole on purpose, add to the project file: <NuGetAuditSuppress Include=\"<the advisory address below>\" />",
+                "pakai versi yang lebih baru: 'cure add <nama>@<versi>' (untuk Microsoft.DotNet.ILCompiler, perbarui .NET SDK). Untuk menerima satu celah dengan sengaja, tambahkan di berkas proyek: <NuGetAuditSuppress Include=\"<alamat advisory di bawah>\" />"));
+        foreach (var hole in holes) _console.Plain($"  {hole.Code}: {hole.Message}");
+        return true;
+    }
+
+    /// <summary>The loader on an older server would refuse to start the program; better to hear it here.</summary>
+    private bool RefusedForGlibc(GlibcScan scan, Version server, bool cross)
+    {
+        if (scan.Need is { } need && need.Version > server)
+        {
+            _console.Error(L.T($"The program needs glibc {need.Version}, and the server has {server}: it would not start there. {need.Why}.", $"Program ini butuh glibc {need.Version}, sedangkan server punya {server}: di sana ia tidak akan menyala. {need.Why}."),
+                cross || _host.Os != "linux"
+                    ? L.T("use a server with a newer Linux, or replace the package that brings this file.", "pakai server dengan Linux yang lebih baru, atau ganti paket yang membawa berkas ini.")
+                    : L.T($"publish on a Linux with glibc {server} or older, or on Windows with --cross, which links against an old glibc.", $"publish di Linux dengan glibc {server} atau lebih lama, atau di Windows dengan --cross, yang me-link ke glibc lama."));
+            return true;
+        }
+        if (scan.Unreadable.Count == 0) return false;
+        _console.Error(L.T($"The glibc version this needs could not be read: {string.Join(", ", scan.Unreadable)}.", $"Versi glibc yang dibutuhkan tidak terbaca: {string.Join(", ", scan.Unreadable)}."),
+            L.T($"without --glibc (or CureGlibc) the publish goes through; then test it on a server with glibc {server}.", $"tanpa --glibc (atau CureGlibc) publish tetap jalan; lalu uji di server dengan glibc {server}."));
         return true;
     }
 
@@ -269,18 +316,18 @@ public sealed class PublishRunner
         if (!args.Any(a => a.StartsWith("-p:ObjCopyName=", StringComparison.OrdinalIgnoreCase)))
             args.AddRange(NativeToolchain.CrossArchitectureArguments(_host, request.Target, mode));
         var environment = NativeToolchain.BuildEnvironment(_host, mode);
+        IReadOnlyList<string> restored = Array.Empty<string>();
         if (IsCross(request, mode))
         {
             var targets = CrossToolchain.WriteTargets(_host, request.ProjectPath);
             args.Add("-p:CustomAfterMicrosoftCommonTargets=" + targets);
-            // Stripping needs an objcopy for the target, which the toolchain does not bring.
-            if (!args.Any(a => a.StartsWith("-p:StripSymbols=", StringComparison.OrdinalIgnoreCase))) args.Add("-p:StripSymbols=false");
             _console.Info(L.T("Restoring the cross-OS link toolchain from NuGet ...", "Memulihkan toolchain link lintas OS dari NuGet ..."));
             var restore = await ProcessRunner.RunAsync("dotnet", new[]
             {
                 "restore", request.ProjectPath, "-r", request.Target.Rid, "--nologo",
                 "-p:PublishAot=true", "-p:CustomAfterMicrosoftCommonTargets=" + targets,
-            }, cancellationToken: ct).ConfigureAwait(false);
+            }.Concat(PackageAudit.Arguments).ToList(), cancellationToken: ct).ConfigureAwait(false);
+            restored = restore.Output;
             var zig = restore.ExitCode == 0 ? CrossToolchain.FindZigDirectory(_host) : null;
             if (zig is null)
             {
@@ -310,11 +357,11 @@ public sealed class PublishRunner
         var issues = mode == DeploymentMode.FrameworkDependent
             ? Array.Empty<CompatibilityIssue>()
             : AotWarningParser.Parse(result.Output);
-        return new Attempt(result.ExitCode, result.Output, issues, args);
+        return new Attempt(result.ExitCode, restored.Concat(result.Output).ToList(), issues, args);
     }
 
     private async Task<PublishManifest> BuildManifestAsync(
-        PublishRequest request, DeploymentMode mode, string? fallbackReason, ProjectFacts facts, Attempt attempt, CancellationToken ct)
+        PublishRequest request, DeploymentMode mode, string? fallbackReason, ProjectFacts facts, Attempt attempt, GlibcScan? glibc, Version? server, CancellationToken ct)
     {
         var artifacts = ArtifactInventory.Scan(request.OutputDirectory, facts.AssemblyName);
         var summary = SizeSummary.From(artifacts);
@@ -361,6 +408,7 @@ public sealed class PublishRunner
         foreach (var i in attempt.Issues)
             manifest.CompatibilityWarnings.Add(new ManifestIssue { Code = i.Code, Message = i.Message, Origin = i.Origin });
 
+        manifest.PackageAudit = new PackageAuditInfo { Status = PackageAudit.NotChecked(attempt.Output) ? "not-checked" : "nothing-reported", Accepted = facts.AcceptedHoles.ToList() };
         if (CpuAssumption(manifest.InstructionSet) is { } cpu) manifest.AbiAssumptions.Add(cpu);
 
         // Asumsi ABI: dibedakan mana yang terukur dan mana yang hanya dideklarasikan.
@@ -370,14 +418,17 @@ public sealed class PublishRunner
             if (IsCross(request, mode))
             {
                 manifest.CrossToolchain = CrossToolchain.Describe(_host);
-                manifest.AbiAssumptions.Add("glibc baseline: chosen by the cross-OS link toolchain, not measured on this host (declared).");
-                manifest.ExternalAssumptions.Add("Linked across operating systems (experimental): symbols are not stripped, so the executable is larger than a build made on the target OS.");
+                manifest.ExternalAssumptions.Add("Linked across operating systems (experimental): debug symbols are left out and no separate symbol file is written.");
             }
-            if (mode != DeploymentMode.FrameworkDependent && _host.Os == "linux")
+            if (glibc is not null)
             {
-                var glibc = await EnvironmentProbe.GlibcVersionAsync(viaWsl: false).ConfigureAwait(false);
-                if (glibc is not null && target.Libc == "glibc" && mode == DeploymentMode.NativeAot)
-                    manifest.AbiAssumptions.Add($"glibc >= {glibc} (measured: the build host's version; the native binary is bound to this version or newer)");
+                manifest.Glibc = new GlibcInfo
+                {
+                    Required = glibc.Need?.Version.ToString(), File = glibc.Need?.File, Functions = glibc.Need?.Symbols.ToList() ?? new(),
+                    Target = server?.ToString(), Unreadable = glibc.Unreadable.ToList(),
+                };
+                if (glibc.Need is { } need) manifest.AbiAssumptions.Add($"glibc >= {need.Version} (read from the files: {need.File} asks for it)");
+                foreach (var name in glibc.Unreadable) manifest.AbiAssumptions.Add($"glibc: the version {name} needs could not be read");
             }
             manifest.ExternalAssumptions.Add("OS facilities are still required: DNS, the TLS certificate store, time zone data (declared).");
             if (mode != DeploymentMode.FrameworkDependent) manifest.ExternalAssumptions.Add(OpenSslAssumption);
@@ -440,6 +491,14 @@ public sealed class PublishRunner
         foreach (var w in manifest.CompatibilityWarnings) warnings.Add($"{w.Code}: {w.Message}");
         if (manifest.ReadyToRun) warnings.Add(L.T("ReadyToRun adds artifact size and publish time compared with non-R2R output; compare against a baseline without --ready-to-run (SIZE-009).", "ReadyToRun menambah ukuran artefak dan waktu publish dibanding keluaran non-R2R; bandingkan dengan baseline tanpa --ready-to-run (SIZE-009)."));
         if (manifest.NativeDependencyDiscovery == "not-available") warnings.Add(L.T("Native library dependencies could not be discovered automatically on this host.", "Dependensi pustaka native tidak bisa ditemukan otomatis di host ini."));
+        if (manifest.Glibc is { Required: { } required })
+            warnings.Add(L.T($"OS dependency: glibc {required} or newer on the target", $"Dependensi OS: glibc {required} atau lebih baru di target")
+                + (manifest.Glibc.Target is { } has
+                    ? L.T($"; the server has {has}.", $"; server punya {has}.")
+                    : L.T(". Name the server's version with --glibc and a publish that needs more is refused.", ". Sebut versi server dengan --glibc, dan publish yang butuh lebih akan ditolak.")));
+        if (manifest.Glibc is { Unreadable.Count: > 0 } g) warnings.Add(L.T("The glibc version this needs could not be read: ", "Versi glibc yang dibutuhkan tidak terbaca: ") + string.Join(", ", g.Unreadable));
+        if (manifest.PackageAudit.Status == "not-checked") warnings.Add(L.T("The packages were NOT checked for known security holes: NuGet could not fetch the list. Publish again with a connection.", "Paket TIDAK diperiksa terhadap celah keamanan: NuGet tidak bisa mengambil daftarnya. Publish ulang dengan koneksi."));
+        if (manifest.PackageAudit.Accepted.Count > 0) warnings.Add(L.T("Known security holes accepted by the project: ", "Celah keamanan yang diterima proyek: ") + string.Join(", ", manifest.PackageAudit.Accepted));
         if (manifest.ExternalAssumptions.Contains(IcuAssumption)) warnings.Add(L.T("OS dependency: ", "Dependensi OS: ") + IcuAssumption);
         if (manifest.ExternalAssumptions.Contains(OpenSslAssumption)) warnings.Add(L.T("OS dependency: ", "Dependensi OS: ") + OpenSslAssumption);
         if (manifest.SingleFile) warnings.Add(L.T("Single-file: on. One file does not mean no external dependencies: native OS libraries and files next to the executable are still required (DEP-011).", "Single-file: aktif. Satu berkas bukan berarti tanpa dependensi eksternal: pustaka OS native dan berkas di samping executable tetap dibutuhkan (DEP-011)."));

@@ -59,6 +59,25 @@ grep -q '"deploymentMode": "self-contained"' "$OUT/fallback/cure-publish.json" 2
 $CURE publish --project samples/reference-api/ReferenceApi.csproj --target win-x64 --output "$OUT/win" >/dev/null 2>&1
 [ $? -eq 4 ]; check "NativeAOT lintas OS ditolak = exit 4" $?
 
+# Proyek baru memanggil cure saat build; di sini cure tidak ada di PATH.
+export CureCliCommand="dotnet $PWD/src/Cure.Cli/bin/Debug/net10.0/cure.dll"
+# glibc yang dibutuhkan dibaca dari programnya. Pembandingnya objdump, bukan versi mesin ini.
+highest() { objdump -T "$1" | grep -oE 'GLIBC_[0-9.]+' | sed 's/GLIBC_//' | sort -uV | tail -1; }
+said=$(grep -oE '"required": "[0-9.]+"' "$OUT/api-${native#linux-}/cure-publish.json" | grep -oE '[0-9.]+')
+[ -n "$said" ] && [ "$said" = "$(highest "$OUT/api-${native#linux-}/ReferenceApi")" ]; check "glibc: manifest sama dengan objdump ($said)" $?
+rm -rf "$OUT/fmod-src"; $CURE new console Sisa --output "$OUT/fmod-src" >/dev/null 2>&1
+echo 'double a = args.Length + 7.5; Console.WriteLine($"sisa {a % 2.25}");' > "$OUT/fmod-src/Program.cs"
+$CURE publish --project "$OUT/fmod-src/Sisa.csproj" --target "$native" --output "$OUT/fmod" >"$OUT/fmod.log" 2>&1
+need=$(highest "$OUT/fmod/Sisa")
+[ -n "$need" ] && grep -q "\"required\": \"$need\"" "$OUT/fmod/cure-publish.json"; check "glibc: program dengan fmod butuh $need, manifest sama" $?
+if [ "$(printf '%s\n2.37\n' "$need" | sort -V | tail -1)" != "2.37" ]; then
+  before=$(sha256sum "$OUT/fmod/Sisa")
+  $CURE publish --project "$OUT/fmod-src/Sisa.csproj" --target "$native" --glibc 2.36 --output "$OUT/fmod" >"$OUT/fmod236.log" 2>&1
+  [ $? -eq 4 ] && grep -q "fmod" "$OUT/fmod236.log" && [ "$before" = "$(sha256sum "$OUT/fmod/Sisa")" ]; check "glibc: server 2.36 ditolak = exit 4, fmod disebut, hasil lama utuh" $?
+else
+  skip "glibc: host ini tidak cukup baru untuk menghasilkan program yang ditolak"
+fi
+
 if [ "$host_arch" = "x86_64" ]; then
   if command -v aarch64-linux-gnu-objcopy >/dev/null 2>&1; then
     publish api-arm64 samples/reference-api/ReferenceApi.csproj linux-arm64

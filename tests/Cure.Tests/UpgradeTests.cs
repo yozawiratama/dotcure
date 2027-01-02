@@ -314,7 +314,7 @@ public class UpgradeTests
         string all = string.Join("\n", CureFolder.Hashes(Path.GetDirectoryName(FullStackTests.RepoFile("eng", "build", "CureApp.cs"))!)
             .Where(f => !f.Key.EndsWith(".dll", StringComparison.Ordinal)).Select(f => f.Key + " " + f.Value));
         string pinned = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(all)))[..16];
-        Assert.True((CureFolder.Revision, pinned) == (7, "40f6715b301be112"),
+        Assert.True((CureFolder.Revision, pinned) == (8, "7fff2ce108360844"),
             $"A file in eng/build changed: raise CureFolder.Revision by one and pin \"{pinned}\" here.");
     }
 }

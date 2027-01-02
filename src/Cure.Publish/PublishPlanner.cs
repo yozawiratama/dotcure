@@ -18,7 +18,10 @@ public static class PublishPlanner
             "-o", r.OutputDirectory,
             "--nologo",
             "-p:CureQualityProfile=" + Names.Of(r.Quality),
+            // A front end is built again for every publish, whatever the file dates say.
+            "-p:CureWebFresh=true",
         };
+        args.AddRange(PackageAudit.Arguments);
 
         switch (mode)
         {

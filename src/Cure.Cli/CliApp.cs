@@ -381,6 +381,9 @@ internal static class HelpText
                                           Without it the publish FAILS; the mode never drops silently.
               --cross                     NativeAOT for another OS (experimental: linux-x64 from Windows;
                                           downloads the zig link toolchain from NuGet)
+              --glibc <version>           The glibc on the server, such as 2.36 ('ldd --version' there). A
+                                          program that needs a newer one is refused. In the project file:
+                                          <CureGlibc>2.36</CureGlibc>
               --ready-to-run              Startup optimisation for CoreCLR modes (not NativeAOT)
               --no-trim                   Self-contained: keep all of .NET, for libraries that trimming breaks
               --no-compress               Self-contained: do not compress the single file
@@ -390,8 +393,12 @@ internal static class HelpText
               --project <csproj>          default: the only .csproj in the working folder
               --output <dir>              default: artifacts/publish/<rid>/<mode>
 
-            Exit codes: 0 success, 3 not compatible with AOT or trimming, 4 unsupported target,
-                        5 native toolchain missing, 6 build failed.
+            A package with a known security hole stops the publish. To accept one on purpose, put
+            <NuGetAuditSuppress Include="<advisory address>" /> in the project file.
+
+            Exit codes: 0 success, 3 not compatible with AOT or trimming, 4 unsupported target or an
+                        older glibc on the server, 5 native toolchain missing, 6 build failed,
+                        8 a package has a known security hole.
             """,
         ["smoke"] = $"""
             {C} smoke --publish-dir <dir> [--timeout <seconds>] [-- application arguments]
@@ -564,6 +571,9 @@ internal static class HelpText
                                           Tanpa opsi ini publish GAGAL; mode tidak pernah turun diam-diam.
               --cross                     NativeAOT untuk OS lain (eksperimental: linux-x64 dari Windows;
                                           mengunduh toolchain link zig dari NuGet)
+              --glibc <versi>             glibc di server, misalnya 2.36 ('ldd --version' di sana). Program
+                                          yang butuh versi lebih baru ditolak. Di berkas proyek:
+                                          <CureGlibc>2.36</CureGlibc>
               --ready-to-run              Optimasi start untuk mode CoreCLR (bukan NativeAOT)
               --no-trim                   Self-contained: bawa seluruh .NET, untuk pustaka yang rusak bila di-trim
               --no-compress               Self-contained: jangan kompresi berkas tunggalnya
@@ -573,8 +583,12 @@ internal static class HelpText
               --project <csproj>          default: satu-satunya .csproj di folder kerja
               --output <dir>              default: artifacts/publish/<rid>/<mode>
 
-            Kode keluar: 0 sukses, 3 tidak kompatibel AOT atau trimming, 4 target tak didukung,
-                         5 toolchain native hilang, 6 build gagal.
+            Paket dengan celah keamanan yang sudah diketahui menghentikan publish. Untuk menerimanya
+            dengan sengaja, tulis <NuGetAuditSuppress Include="<alamat advisory>" /> di berkas proyek.
+
+            Kode keluar: 0 sukses, 3 tidak kompatibel AOT atau trimming, 4 target tak didukung atau
+                         glibc server lebih lama, 5 toolchain native hilang, 6 build gagal,
+                         8 ada paket dengan celah keamanan yang diketahui.
             """,
         ["smoke"] = $"""
             {C} smoke --publish-dir <dir> [--timeout <detik>] [-- argumen aplikasi]

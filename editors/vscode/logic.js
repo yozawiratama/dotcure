@@ -19,10 +19,11 @@ const EXIT = {
   1: ['failed', 'gagal'],
   2: ['wrong usage (option or argument)', 'pemakaian salah (opsi/argumen)'],
   3: ['the application is not NativeAOT-compatible yet; the mode is not lowered automatically', 'aplikasi belum kompatibel dengan NativeAOT; mode tidak diturunkan otomatis'],
-  4: ['the target is not supported from this host (NativeAOT cannot cross operating systems)', 'target tidak didukung dari host ini (NativeAOT tidak bisa lintas OS)'],
+  4: ['the target is not supported from this host, or its glibc is older than the program needs', 'target tidak didukung dari host ini, atau glibc-nya lebih lama dari yang dibutuhkan program'],
   5: ['native toolchain not found; run "Cure: Doctor"', 'toolchain native tidak ditemukan; jalankan "Cure: Doctor"'],
   6: ['build failed', 'build gagal'],
   7: ['the smoke test failed or could not be run', 'uji asap gagal atau tidak bisa dijalankan'],
+  8: ['a package has a known security hole', 'ada paket dengan celah keamanan yang diketahui'],
 };
 
 function explainExit(command, code) {

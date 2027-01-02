@@ -6,7 +6,7 @@ namespace Cure.Cli;
 public static class PublishCommand
 {
     private static readonly string[] ValueOptions =
-        { "target", "profile", "mode", "quality", "opt", "cpu", "package", "allow-fallback", "project", "output" };
+        { "target", "profile", "mode", "quality", "opt", "cpu", "package", "allow-fallback", "project", "output", "glibc" };
     private static readonly string[] FlagOptions =
         { "ready-to-run", "trim", "no-trim", "no-compress", "invariant-globalization", "build-image", "save-baseline", "cross" };
 
@@ -94,6 +94,21 @@ public static class PublishCommand
             if (mode == DeploymentMode.NativeAot) cpu = chosen;
             else console.Warn(L.T("--cpu ignored: outside NativeAOT the JIT already compiles for the processor it runs on.", "--cpu diabaikan: di luar NativeAOT, JIT sudah mengompilasi untuk prosesor tempatnya berjalan."));
         }
+        Version? glibc = null;
+        if (reader.Value("glibc") is { } glibcText)
+        {
+            if (!Glibc.TryParse(glibcText, out var named))
+            {
+                console.Error(L.T($"--glibc '{glibcText}' is not a glibc version.", $"--glibc '{glibcText}' bukan versi glibc."), L.T("write it as 2.36; 'ldd --version' on the server shows it.", "tulis seperti 2.36; 'ldd --version' di server menampilkannya."));
+                return null;
+            }
+            if (target is not { Os: "linux", Libc: "glibc" })
+            {
+                console.Error(L.T($"--glibc does not apply to {target!.Rid}: it has no glibc.", $"--glibc tidak berlaku untuk {target!.Rid}: di sana tidak ada glibc."), L.T("leave --glibc out.", "hapus --glibc."));
+                return null;
+            }
+            glibc = named;
+        }
         if (reader.Value("package") is { } packageText)
         {
             if (!Names.TryParsePackage(packageText, out var named))
@@ -151,6 +166,7 @@ public static class PublishCommand
             InvariantGlobalization = reader.Flag("invariant-globalization"),
             AllowFallback = fallback,
             Cross = reader.Flag("cross"),
+            Glibc = glibc,
             BuildContainerImage = reader.Flag("build-image"),
             SaveBaseline = reader.Flag("save-baseline"),
             ProfileName = profile,

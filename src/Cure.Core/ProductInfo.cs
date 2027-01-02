@@ -29,4 +29,5 @@ public static class ExitCodes
     public const int MissingToolchain = 5;
     public const int BuildFailed = 6;
     public const int SmokeFailed = 7;
+    public const int VulnerablePackage = 8;
 }
