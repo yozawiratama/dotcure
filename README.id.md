@@ -31,15 +31,50 @@ Ini tetap C# dan ASP.NET Core biasa. Bukan bahasa baru, bukan runtime baru, buka
 > [!NOTE]
 > Versi 0.1 masih eksperimen. Sudah siap dicoba, belum untuk menjalankan bisnismu.
 
-## Kenapa
+## Kenapa Cure?
 
-- **Mudah dibuat.** `cure generate` menaruh berkas di tempatnya. Kamu tidak pernah menyunting daftar pendaftaran.
-- **Sederhana dibaca.** Yang ditambahkan Cure ada di satu folder `cure/`: berkas C# dan MSBuild yang bisa kamu
-  buka, ditambah analyzer-nya. Perintah `dotnet` biasa tetap bekerja.
-- **Ketat saat di-build.** Service yang hilang atau umur service yang salah menghentikan build, bukan
-  mengejutkanmu di produksi. Thread yang terblokir juga ditandai, dan profil ketat menjadikannya error.
-- **Jujur saat dirilis.** NativeAOT didahulukan. Kalau kodemu belum siap, publish gagal dan menyebut
-  sebabnya. Modenya tidak pernah diganti diam-diam.
+**Cure adalah cara yang lebih enak untuk membuat aplikasi .NET.** Kamu tetap memakai C#, NuGet, dan ASP.NET
+Core. Yang kamu kirim kecil, cepat menyala, dan tidak butuh .NET di server.
+
+<p align="center">
+  <img src="assets/charts/at-a-glance-id.svg" alt="Cure di samping Rust, Go dan .NET: ukuran yang dikirim, memori saat sibuk, waktu menyala, dan mengurutkan angka. Angkanya ada di tabel bagian Perbandingan." width="100%">
+</p>
+
+Di semua grafik, lebih pendek lebih baik. Dibanding .NET biasa: **sepersepuluh ukurannya, separuh memorinya,
+dan separuh waktu menyalanya**. Rust masih unggul di kebanyakan hal, dan Go lebih kecil.
+[Cara kami mengukur](#perbandingan).
+
+### Yang kami pegang
+
+| | |
+|---|---|
+| **Berdiri di atas .NET** | Proyek Cure adalah proyek C# biasa. Perintah `dotnet` tetap jalan. |
+| **Salah lebih awal lebih murah** | Lupa mendaftarkan service? Build berhenti dan menyebut cara memperbaikinya. |
+| **Tidak ada yang diam-diam** | Kalau Cure tidak bisa memenuhi permintaanmu, ia menolak dan menyebut sebabnya. |
+| **Bukti sebelum klaim** | Setiap angka bisa diukur ulang. Yang masih kalah, kami tulis kalah. |
+| **Kirim seperlunya** | Satu program kecil, dan daftar yang harus ada di server. |
+| **Bawaan aman, jalan keluar jelas** | Kamu boleh memilih lain, dan pilihan itu tertulis. |
+
+Setiap fitur baru menjawab satu pertanyaan dulu: *apakah ini membuat orang lebih enak membangun aplikasi
+.NET?* Kalau tidak, fitur itu tidak masuk.
+
+<details>
+<summary><b>Sesudah itu masih ada 25 pertanyaan lagi.</b> Lihat daftarnya</summary>
+
+<br>
+
+Sebuah perubahan lolos dengan bukti: tes, keluaran perintah, atau hasil ukur.
+
+| Pegangan | Yang kami tanyakan ke setiap perubahan |
+|---|---|
+| Berdiri di atas .NET | Masih C# biasa di atas .NET resmi, dengan jalan keluar? |
+| Salah lebih awal lebih murah | Kesalahan null tetap error? · Yang bisa ketahuan saat build, tertangkap? · Aman saat banyak hal berjalan bersamaan? · Pekerjaan latar punya pemilik? · Pemborosan di kode yang sibuk ditunjukkan? · Setiap sumber daya dilepas tepat sekali? · Kesalahan pasti dibedakan dari saran? |
+| Tidak ada yang diam-diam | Sistem tujuannya disebut dan dicatat? · Tidak ada yang diturunkan tanpa bertanya? |
+| Bukti sebelum klaim | Sudah jalan di mesin tanpa .NET? · Benchmark-nya bisa diulang? · Setiap klaim punya bukti? |
+| Kirim seperlunya | Jalan tanpa .NET terpasang? · Bertambah besar berapa? · Memorinya bertambah berapa? · Alokasi yang tidak perlu dilaporkan? · Bekerja sebagai program native? · Dependensi baru memang perlu, dan aman? · Optimasi otomatis menjaga makna kode? |
+| Bawaan aman, jalan keluar jelas | Masih satu perintah? · Impor tidak pernah ditebak? · Templat lolos aturan ketat? · Langkahnya berkurang, dan setiap galat menyebut langkah berikutnya? · Rahasia, health check, dan shutdown beres? |
+
+</details>
 
 ## Pasang
 
@@ -246,8 +281,31 @@ Kecepatan dan memori diukur dengan `--opt balanced` (12,5 MB). Ukurannya milik b
 permintaan yang diukur dengan keduanya punya median yang berselisih paling besar 3%.
 
 Rust menang di ketiganya, dan Go lebih kecil. Yang ditunjukkan Cure: kamu bisa tetap di C#, memakai sekitar
-separuh memori .NET biasa, dan mengirim sekitar sepersepuluh ukurannya. Programnya ada di
-[`benchmarks/`](benchmarks).
+separuh memori .NET biasa, dan mengirim sekitar sepersepuluh ukurannya.
+
+.NET juga bisa menerbitkan program native tanpa Cure: di uji yang sama ukurannya 9,8 MB dengan memori 29,1 MB.
+Ukuran kecil itu hasil kerja .NET sendiri. Cure menjadikannya bawaan, memeriksa apakah kodemu cocok, dan
+menambahkan sisanya di halaman ini.
+
+### Hitungan murni
+
+<p align="center">
+  <img src="assets/charts/algorithms-id.svg" alt="Rata-rata sembilan algoritma dibanding Rust: Rust 1,00x, Cure dengan CureSort 1,26x, Java 1,31x, Go 1,44x, .NET 1,56x, Cure 1,66x." width="100%">
+</p>
+
+Cure sekelas .NET, Java, dan Go. `CureSort`, yang ikut di setiap proyek, mengurutkan 500.000 angka dalam
+5,9 ms; pengurut bawaan butuh 11 ms di Rust, 49 ms di .NET, dan 56 ms di Go. Bahasa lain juga punya pengurut
+cepat; di sini masing-masing memakai bawaannya.
+
+**Kapan sebaiknya tidak memakai Cure:** kalau programmu penuh hitungan matriks atau perbandingan teks
+panjang. Di situ Cure 2,5 sampai 3,4 kali lebih lama daripada bahasa tercepat.
+
+| Waktu menyala, dari perintah sampai selesai | Rust | **Cure** | Go | .NET | Python | Java |
+|---|---:|---:|---:|---:|---:|---:|
+| Milidetik | 67 | **69** | 78 | 132 | 147 | 203 |
+
+Satu utas di satu laptop Windows 11 yang sedang sibuk, jadi anggap selisih di bawah 20% seri. Programnya ada
+di [`benchmarks/`](benchmarks), dan [`charts.py`](benchmarks/charts.py) menggambar grafiknya.
 
 ## Yang belum ada
 

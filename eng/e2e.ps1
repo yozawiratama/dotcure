@@ -386,6 +386,10 @@ Console.WriteLine($"sisa {a % 2.25} pangkat {Math.Pow(a, 1.3):F3} {Convert.ToHex
     $m = if ($r.Code -eq 0) { Get-Content "$WorkDir\celah\cure-publish.json" -Raw | ConvertFrom-Json }
     Check "celah paket: pengecualian resmi lolos dan tercatat" ($r.Code -eq 0 -and ($m.packageAudit.accepted -join " ") -match "GHSA-5crp-9r3c-p9vr" -and $m.packageAudit.status -eq "nothing-reported") "exit $($r.Code)"
     Set-Content Rilis.csproj $plain
+    Set-Content Directory.Packages.props '<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup></Project>'
+    $r = Cure publish --target linux-x64 --cross --output "$WorkDir\terpusat"
+    Check "linux: --cross di proyek dengan versi paket terpusat" ($r.Code -eq 0 -and (Test-Path "$WorkDir\terpusat\Rilis")) (($r.Out -split "`n" | Select-String "error" | Select-Object -First 1) -replace "^(.{0,110}).*", '$1')
+    Remove-Item Directory.Packages.props
     Set-Content nuget.config '<configuration><packageSources><clear /><add key="mati" value="https://127.0.0.1:9/v3/index.json" /></packageSources></configuration>'
     $r = Cure publish --target win-x64 --mode framework-dependent --output "$WorkDir\offline"
     $m = if ($r.Code -eq 0) { Get-Content "$WorkDir\offline\cure-publish.json" -Raw | ConvertFrom-Json }

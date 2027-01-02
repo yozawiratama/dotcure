@@ -71,6 +71,9 @@ public sealed class CleanTargetSmoke
         var exe = m.Artifacts.FirstOrDefault(a => a.Category == "MainExecutable");
         if (exe is null)
             return new CleanEnvironmentTest { Status = "not-run", Detail = "the main executable is not in the manifest." };
+        // The program runs from its own folder, as on a server. ASP.NET Core watches the folder it is started in:
+        // a repository seen from WSL took a healthy API 33 seconds to start, instead of 0.07.
+        dir = Path.GetFullPath(dir);
         var exePath = Path.Combine(dir, exe.Path);
         var args = appArgs.Count > 0 ? appArgs : new[] { "--smoke" };
 
@@ -81,7 +84,7 @@ public sealed class CleanTargetSmoke
             var dockerArgs = new List<string> { "run", "--rm", "--platform", m.Architecture == "arm64" ? "linux/arm64" : "linux/amd64",
                 "-v", Path.GetFullPath(dir) + ":/app:ro", image, "/app/" + exe.Path };
             dockerArgs.AddRange(args);
-            return await RunAndJudgeAsync("docker", dockerArgs, $"docker:{image}", clean: true, timeout, ct).ConfigureAwait(false);
+            return await RunAndJudgeAsync("docker", dockerArgs, dir, $"docker:{image}", clean: true, timeout, ct).ConfigureAwait(false);
         }
 
         // 2) Target Linux dari host Windows: WSL.
@@ -107,7 +110,7 @@ public sealed class CleanTargetSmoke
             }
             wslArgs.AddRange(args);
             string env = "wsl" + (m.Architecture != _host.Architecture ? "+qemu" : "");
-            var r = await RunAndJudgeAsync("wsl", wslArgs, env, clean: ProvenAbsent(dotnet), timeout, ct).ConfigureAwait(false);
+            var r = await RunAndJudgeAsync("wsl", wslArgs, dir, env, clean: ProvenAbsent(dotnet), timeout, ct).ConfigureAwait(false);
             if (r.Status == "passed-unclean")
                 r.Detail = dotnet.Works
                     ? ".NET is installed in this WSL distro, so cleanliness is not proven."
@@ -126,7 +129,7 @@ public sealed class CleanTargetSmoke
                     .Split(Path.PathSeparator)
                     .Where(p => p.Length > 0 && !p.Contains("dotnet", StringComparison.OrdinalIgnoreCase))),
             };
-            var r = await RunAndJudgeAsync(exePath, args, "host (.NET variables removed)", clean: false, timeout, ct, env).ConfigureAwait(false);
+            var r = await RunAndJudgeAsync(exePath, args, dir, "host (.NET variables removed)", clean: false, timeout, ct, env).ConfigureAwait(false);
             if (r.Status == "passed-unclean") r.Detail = "this host has the .NET SDK installed; it is not a clean machine, only a process without .NET variables.";
             return r;
         }
@@ -147,7 +150,7 @@ public sealed class CleanTargetSmoke
     };
 
     private async Task<CleanEnvironmentTest> RunAndJudgeAsync(
-        string file, IReadOnlyList<string> args, string environment, bool clean, TimeSpan timeout, CancellationToken ct,
+        string file, IReadOnlyList<string> args, string workingDirectory, string environment, bool clean, TimeSpan timeout, CancellationToken ct,
         IReadOnlyDictionary<string, string?>? env = null)
     {
         _console.Detail(ProcessRunner.Describe(file, args));
@@ -155,7 +158,7 @@ public sealed class CleanTargetSmoke
         cts.CancelAfter(timeout);
         try
         {
-            var r = await ProcessRunner.RunAsync(file, args, onLine: l => _console.Detail(EnvironmentProbe.StripNul(l)), environment: env, cancellationToken: cts.Token).ConfigureAwait(false);
+            var r = await ProcessRunner.RunAsync(file, args, workingDirectory, onLine: l => _console.Detail(EnvironmentProbe.StripNul(l)), environment: env, cancellationToken: cts.Token).ConfigureAwait(false);
             if (!r.Started)
                 return new CleanEnvironmentTest { Status = "not-run", Environment = environment, Detail = r.Output.FirstOrDefault() };
             if (r.ExitCode == 0)

@@ -57,6 +57,19 @@ public class CrossToolchainTests
     }
 
     [Fact]
+    public void Central_package_versions_get_the_version_where_NuGet_wants_it()
+    {
+        var groups = System.Xml.Linq.XDocument.Parse(CrossToolchain.TargetsContent(new HostInfo("win", "x64", null))).Root!.Elements("ItemGroup").ToList();
+        Assert.Equal(new[] { "'$(ManagePackageVersionsCentrally)' != 'true'", "'$(ManagePackageVersionsCentrally)' == 'true'" }, groups.Select(g => (string?)g.Attribute("Condition")));
+
+        // NU1008: a version on the reference is an error there, and a reference without one is an error anywhere else.
+        Assert.All(groups[0].Elements("PackageReference"), r => Assert.NotNull(r.Attribute("Version")));
+        Assert.All(groups[1].Elements("PackageReference"), r => Assert.Null(r.Attribute("Version")));
+        Assert.Equal(groups[0].Elements("PackageReference").Select(r => ((string?)r.Attribute("Include"), (string?)r.Attribute("Version"))),
+            groups[1].Elements("PackageVersion").Select(v => ((string?)v.Attribute("Include"), (string?)v.Attribute("Version"))));
+    }
+
+    [Fact]
     public void The_linker_strips_the_program_and_loads_it_at_a_random_address()
     {
         var link = System.Xml.Linq.XDocument.Parse(CrossToolchain.TargetsContent(new HostInfo("win", "x64", null))).Root!.Elements("Target").Single(t => (string?)t.Attribute("Name") == "CureCrossLink");

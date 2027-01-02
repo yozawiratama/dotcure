@@ -31,15 +31,50 @@ It is still plain C# and ASP.NET Core. No new language, no new runtime, no fork.
 > [!NOTE]
 > Version 0.1 is an experiment. It is ready to try, not to run your business on.
 
-## Why
+## Why Cure?
 
-- **Easy to create.** `cure generate` puts files where they belong. You never edit a registration list.
-- **Simple to read.** What Cure adds sits in one `cure/` folder: C# and MSBuild files you can open, plus
-  the analyzers. Plain `dotnet` commands keep working.
-- **Strict to build.** A missing service or a wrong lifetime stops the build instead of surprising you in
-  production. A blocked thread is flagged too, and the strict profile turns it into an error.
-- **Honest to ship.** NativeAOT comes first. If your code is not ready for it, the publish fails and says
-  why. It never switches mode behind your back.
+**Cure is a more enjoyable way to build .NET applications.** You keep C#, NuGet, and ASP.NET Core. What you
+ship is small, starts fast, and needs no .NET on the server.
+
+<p align="center">
+  <img src="assets/charts/at-a-glance-en.svg" alt="Cure next to Rust, Go and .NET: size to ship, memory under load, time to start, and sorting numbers. The values are in the table under How it compares." width="100%">
+</p>
+
+Shorter is better in every chart. Next to regular .NET, that is **a tenth of the size, half the memory, and
+half the time to start**. Rust is still ahead on most of it, and Go is smaller.
+[How we measured](#how-it-compares).
+
+### What we stand for
+
+| | |
+|---|---|
+| **Built on .NET** | A Cure project is a normal C# project. Plain `dotnet` commands keep working. |
+| **Early mistakes are cheap** | Forget to register a service, and the build stops and tells you how to fix it. |
+| **Nothing happens silently** | When Cure cannot do what you asked, it refuses and says why. |
+| **Evidence before claims** | Every number can be measured again. Where we lose, we say so. |
+| **Ship only what is needed** | One small program, and a list of what the server must have. |
+| **Safe defaults, clear exits** | You can choose differently, and the choice is written down. |
+
+Every new feature answers one question first: *does this make building .NET applications more enjoyable?*
+If not, it stays out.
+
+<details>
+<summary><b>Then it has to pass 25 more.</b> See the checklist</summary>
+
+<br>
+
+A change passes with evidence: a test, a command's output, or a measurement.
+
+| Principle | What we ask of every change |
+|---|---|
+| Built on .NET | Is it still plain C# on the official .NET, with a way out? |
+| Early mistakes are cheap | Are null mistakes still errors? · Does the build catch what it can? · Is it safe when things run at the same time? · Does background work have an owner? · Is waste in busy code pointed out? · Is every resource released exactly once? · Are proven errors kept apart from advice? |
+| Nothing happens silently | Is the target system stated and recorded? · Is nothing downgraded without asking? |
+| Evidence before claims | Did it run on a machine without .NET? · Can the benchmark be repeated? · Does every claim have proof? |
+| Ship only what is needed | Does it run without .NET installed? · How much bigger did it get? · How much more memory? · Is needless allocation reported? · Does it work as a native program? · Is a new dependency needed, and safe? · Does automatic optimization keep the meaning? |
+| Safe defaults, clear exits | Is it still one command? · Are imports never guessed? · Do the templates pass the strict rules? · Are there fewer steps, and does every error say what to do next? · Are secrets, health checks, and shutdown in order? |
+
+</details>
 
 ## Install
 
@@ -246,8 +281,31 @@ Speed and memory were measured with `--opt balanced` (12.5 MB). The size is that
 request types timed with both had medians within 3% of each other.
 
 Rust wins on all three, and Go is smaller. What Cure shows is that you can stay in C#, use about half the
-memory of regular .NET, and ship about a tenth of the size. The programs are in
-[`benchmarks/`](benchmarks).
+memory of regular .NET, and ship about a tenth of the size.
+
+.NET can also publish a native program without Cure: in the same test that was 9.8 MB and 29.1 MB of memory.
+The small size is .NET's own work. Cure makes it the default, checks that your code fits, and adds the rest
+of this page.
+
+### Pure computation
+
+<p align="center">
+  <img src="assets/charts/algorithms-en.svg" alt="Nine algorithms on average, compared with Rust: Rust 1.00x, Cure with CureSort 1.26x, Java 1.31x, Go 1.44x, .NET 1.56x, Cure 1.66x." width="100%">
+</p>
+
+Cure is in the same class as .NET, Java, and Go. `CureSort`, which comes with every project, sorts 500,000
+numbers in 5.9 ms; the built-in sort takes 11 ms in Rust, 49 ms in .NET, and 56 ms in Go. Other languages
+have fast sorts too; here each one uses its own default.
+
+**When not to use Cure:** when your program is mostly matrix math or comparing long texts. There it takes
+2.5 to 3.4 times as long as the fastest language.
+
+| Time to start, from command to exit | Rust | **Cure** | Go | .NET | Python | Java |
+|---|---:|---:|---:|---:|---:|---:|
+| Milliseconds | 67 | **69** | 78 | 132 | 147 | 203 |
+
+One thread on one Windows 11 laptop that was busy with other work, so treat differences below 20% as a tie.
+The programs are in [`benchmarks/`](benchmarks), and [`charts.py`](benchmarks/charts.py) draws the charts.
 
 ## Not there yet
 

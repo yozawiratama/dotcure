@@ -86,6 +86,25 @@ public class PublishTests
         finally { File.Delete(file); }
     }
 
+    [Fact]
+    public async Task The_program_is_tested_from_its_own_folder()
+    {
+        // Regression: it started in the folder 'cure' was called from, and a large one made a healthy API time out.
+        var dir = Directory.CreateTempSubdirectory("cure-smoke-").FullName;
+        try
+        {
+            bool windows = OperatingSystem.IsWindows();
+            File.Copy(windows ? Environment.GetEnvironmentVariable("ComSpec")! : "/bin/sh", Path.Combine(dir, "app.exe"));
+            var host = HostInfo.Current;
+            var manifest = new PublishManifest { Os = host.Os, Architecture = host.Architecture, Artifacts = [new() { Path = "app.exe", Category = "MainExecutable" }] };
+            ManifestStore.Save(Path.Combine(dir, ProductInfo.ManifestFileName), manifest);
+
+            string[] sees = windows ? ["/d", "/c", "dir", "/b", ProductInfo.ManifestFileName] : ["-c", "test -f " + ProductInfo.ManifestFileName];
+            Assert.Equal(ExitCodes.Ok, await new CleanTargetSmoke(new CureConsole(TextWriter.Null, TextWriter.Null), host).RunAsync(dir, TimeSpan.FromSeconds(60), sees));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
     [Theory]
     [InlineData(ProbeStatus.Refused, 1, true)]
     [InlineData(ProbeStatus.Refused, -1, false)]

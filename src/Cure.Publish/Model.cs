@@ -257,9 +257,16 @@ public static class CrossToolchain
     public static string TargetsContent(HostInfo host) =>
         "<Project>\n" +
         "  <!-- Written by cure publish with the cross option. Adds the cross-OS link toolchain for this publish only. -->\n" +
-        "  <ItemGroup>\n" +
+        "  <ItemGroup Condition=\"'$(ManagePackageVersionsCentrally)' != 'true'\">\n" +
         $"    <PackageReference Include=\"PublishAotCross\" Version=\"{PublishAotCrossVersion}\" PrivateAssets=\"all\" />\n" +
         $"    <PackageReference Include=\"{ZigPackage(host)}\" Version=\"{ZigToolsetVersion}\" PrivateAssets=\"all\" IncludeAssets=\"runtime; build; native; contentfiles; analyzers; buildtransitive\" />\n" +
+        "  </ItemGroup>\n" +
+        "  <!-- A project with Directory.Packages.props: NuGet refuses a version on the reference itself. -->\n" +
+        "  <ItemGroup Condition=\"'$(ManagePackageVersionsCentrally)' == 'true'\">\n" +
+        $"    <PackageVersion Include=\"PublishAotCross\" Version=\"{PublishAotCrossVersion}\" />\n" +
+        $"    <PackageVersion Include=\"{ZigPackage(host)}\" Version=\"{ZigToolsetVersion}\" />\n" +
+        "    <PackageReference Include=\"PublishAotCross\" PrivateAssets=\"all\" />\n" +
+        $"    <PackageReference Include=\"{ZigPackage(host)}\" PrivateAssets=\"all\" IncludeAssets=\"runtime; build; native; contentfiles; analyzers; buildtransitive\" />\n" +
         "  </ItemGroup>\n" +
         "  <!-- The SDK strips with objcopy, which Windows does not have: the linker does it instead. -->\n" +
         "  <Target Name=\"CureCrossSymbols\" BeforeTargets=\"SetupOSSpecificProps\">\n" +

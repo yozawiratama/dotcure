@@ -333,7 +333,7 @@ public sealed class PublishRunner
             {
                 foreach (var line in restore.Output.Where(l => l.Contains("error", StringComparison.OrdinalIgnoreCase))) _console.Plain("  " + line);
                 _console.Error(L.T($"The cross-OS toolchain ({CrossToolchain.Describe(_host)}) could not be restored.", $"Toolchain lintas OS ({CrossToolchain.Describe(_host)}) tidak bisa dipulihkan."),
-                    L.T("check the connection to nuget.org, or publish on a host with the same OS as the target.", "periksa koneksi ke nuget.org, atau publish di host dengan OS yang sama dengan target."));
+                    L.T("read the NuGet message above. Without one, check the connection to nuget.org.", "baca pesan NuGet di atas. Kalau tidak ada, periksa koneksi ke nuget.org."));
                 return new Attempt(restore.ExitCode == 0 ? 1 : restore.ExitCode, restore.Output, Array.Empty<CompatibilityIssue>(), args);
             }
             var basePath = environment is not null && environment.TryGetValue("PATH", out var p) && p is not null
