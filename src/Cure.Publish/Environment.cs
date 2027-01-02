@@ -150,47 +150,27 @@ public static partial class EnvironmentProbe
 
 public sealed record NativeDependencyResult(string Discovery, List<string>? Libraries);
 
-/// <summary>Daftar pustaka native yang dibutuhkan executable, bila bisa ditemukan (DEP-007).</summary>
-public static partial class NativeDependencyInspector
+/// <summary>
+/// Daftar pustaka native yang diminta program Linux (DEP-007), dibaca dari berkasnya sendiri. Tanpa ldd dan
+/// tanpa WSL: publish tidak boleh menunggu mesin virtual hanya untuk mengisi satu baris laporan.
+/// </summary>
+public static class NativeDependencyInspector
 {
-    [GeneratedRegex(@"^\s*(?<name>\S+)\s*(=>\s*(?<path>\S+))?")]
-    private static partial Regex LddLine();
-
-    public static async Task<NativeDependencyResult> InspectAsync(string executablePath, TargetInfo target, HostInfo host)
+    public static NativeDependencyResult Inspect(string executablePath, TargetInfo target)
     {
-        if (target.Os != "linux" || !File.Exists(executablePath)) return new NativeDependencyResult("not-available", null);
-
-        ProcessResult r;
-        string discovery;
-        if (host.Os == "linux")
+        if (target.Os == "linux" && File.Exists(executablePath))
         {
-            r = await ProcessRunner.RunAsync("ldd", new[] { executablePath }).ConfigureAwait(false);
-            discovery = "ldd";
+            try
+            {
+                using var file = File.OpenRead(executablePath);
+                if (ElfFile.IsElf(file)) return new NativeDependencyResult("elf", ElfFile.ReadLibraries(file).ToList());
+            }
+            catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
+            {
+                // Berkas yang tidak terbaca dilaporkan sebagai tidak diketahui, bukan "tidak butuh apa-apa".
+            }
         }
-        else if (host.Os == "win")
-        {
-            var wslPath = await EnvironmentProbe.ToWslPathAsync(executablePath).ConfigureAwait(false);
-            if (wslPath is null) return new NativeDependencyResult("not-available", null);
-            r = await ProcessRunner.RunAsync("wsl", new[] { "-e", "ldd", wslPath }).ConfigureAwait(false);
-            discovery = "ldd (wsl)";
-        }
-        else
-        {
-            return new NativeDependencyResult("not-available", null);
-        }
-
-        if (!r.Started || r.ExitCode != 0) return new NativeDependencyResult("not-available", null);
-        var libs = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var raw in r.Output)
-        {
-            var line = EnvironmentProbe.StripNul(raw);
-            var m = LddLine().Match(line);
-            if (!m.Success) continue;
-            var name = m.Groups["name"].Value;
-            if (name.Length == 0 || name.StartsWith("linux-vdso", StringComparison.Ordinal)) continue;
-            libs.Add(Path.GetFileName(name));
-        }
-        return new NativeDependencyResult(discovery, libs.ToList());
+        return new NativeDependencyResult("not-available", null);
     }
 }
 

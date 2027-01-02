@@ -446,7 +446,7 @@ public sealed class PublishRunner
         var mainExe = artifacts.FirstOrDefault(a => a.Category == ArtifactCategory.MainExecutable);
         if (mainExe is not null)
         {
-            var deps = await NativeDependencyInspector.InspectAsync(Path.Combine(request.OutputDirectory, mainExe.Path), target, _host).ConfigureAwait(false);
+            var deps = NativeDependencyInspector.Inspect(Path.Combine(request.OutputDirectory, mainExe.Path), target);
             manifest.NativeDependencyDiscovery = deps.Discovery;
             manifest.NativeDependencies = deps.Libraries;
         }

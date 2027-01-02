@@ -96,7 +96,7 @@ public sealed record ElfVersionNeed(string Library, string Name, IReadOnlyList<s
 /// </summary>
 public static class ElfFile
 {
-    private const uint SymbolTable = 11, VersionNeeds = 0x6ffffffe, VersionIndexes = 0x6fffffff;
+    private const uint Dynamic = 6, SymbolTable = 11, VersionNeeds = 0x6ffffffe, VersionIndexes = 0x6fffffff;
     private const int MaxTable = 64 * 1024 * 1024, MaxNeeds = 10_000;
 
     private readonly record struct Section(uint Type, ulong Offset, ulong Size, uint Link);
@@ -108,24 +108,30 @@ public static class ElfFile
         return file.ReadAtLeast(magic, 4, throwOnEndOfStream: false) == 4 && magic.SequenceEqual("\u007fELF"u8);
     }
 
+    /// <summary>The libraries the loader looks for before the program starts. A static file names none.</summary>
+    public static IReadOnlyList<string> ReadLibraries(Stream file)
+    {
+        const ulong end = 0, needed = 1;
+        var sections = Sections(file);
+        if (Find(sections, Dynamic) is not { } table) return Array.Empty<string>();
+        var strings = Linked(file, sections, table);
+        var data = Read(file, table);
+        var found = new SortedSet<string>(StringComparer.Ordinal);
+        for (int at = 0; at <= data.Length - 16; at += 16)
+        {
+            ulong kind = BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(at));
+            if (kind == end) break;
+            if (kind != needed) continue;
+            ulong name = BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(at + 8));
+            if (name > uint.MaxValue) throw new InvalidDataException("a name lies outside the string table");
+            found.Add(Text(strings, (uint)name));
+        }
+        return found.ToList();
+    }
+
     public static IReadOnlyList<ElfVersionNeed> ReadVersionNeeds(Stream file)
     {
-        var header = Read(file, 0, 64);
-        if (header[4] != 2 || header[5] != 1) throw new InvalidDataException("not a 64-bit little-endian ELF file");
-        ulong table = BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(40));
-        int entry = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(58)), count = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(60));
-        // Without section headers nothing can be said, and "needs nothing" would be a guess.
-        if (table == 0 || count == 0 || entry < 64) throw new InvalidDataException("no section headers");
-
-        var raw = Read(file, table, (ulong)entry * (ulong)count);
-        var sections = new Section[count];
-        for (int i = 0; i < count; i++)
-        {
-            var s = raw.AsSpan(i * entry, 64);
-            sections[i] = new Section(
-                BinaryPrimitives.ReadUInt32LittleEndian(s[4..]), BinaryPrimitives.ReadUInt64LittleEndian(s[24..]),
-                BinaryPrimitives.ReadUInt64LittleEndian(s[32..]), BinaryPrimitives.ReadUInt32LittleEndian(s[40..]));
-        }
+        var sections = Sections(file);
 
         // A statically linked file has no such table: it needs no library at all.
         if (Find(sections, VersionNeeds) is not { } needs) return Array.Empty<ElfVersionNeed>();
@@ -156,6 +162,27 @@ public static class ElfFile
             if (next == 0) return result;
             at = Forward(at, next, data.Length);
         }
+    }
+
+    private static Section[] Sections(Stream file)
+    {
+        var header = Read(file, 0, 64);
+        if (header[4] != 2 || header[5] != 1) throw new InvalidDataException("not a 64-bit little-endian ELF file");
+        ulong table = BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(40));
+        int entry = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(58)), count = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(60));
+        // Without section headers nothing can be said, and "needs nothing" would be a guess.
+        if (table == 0 || count == 0 || entry < 64) throw new InvalidDataException("no section headers");
+
+        var raw = Read(file, table, (ulong)entry * (ulong)count);
+        var sections = new Section[count];
+        for (int i = 0; i < count; i++)
+        {
+            var s = raw.AsSpan(i * entry, 64);
+            sections[i] = new Section(
+                BinaryPrimitives.ReadUInt32LittleEndian(s[4..]), BinaryPrimitives.ReadUInt64LittleEndian(s[24..]),
+                BinaryPrimitives.ReadUInt64LittleEndian(s[32..]), BinaryPrimitives.ReadUInt32LittleEndian(s[40..]));
+        }
+        return sections;
     }
 
     private static Dictionary<int, IReadOnlyList<string>> SymbolsByVersion(Stream file, Section[] sections)

@@ -366,6 +366,8 @@ Console.WriteLine($"sisa {a % 2.25} pangkat {Math.Pow(a, 1.3):F3} {Convert.ToHex
         $high = (wsl -e sh -c "objdump -T '$there/Rilis' | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1") -replace "GLIBC_", ""
         $kind = (wsl -e sh -c "readelf -hW '$there/Rilis' | grep Type") -join " "
         Check "linux: glibc di manifest sama dengan objdump" ("$high".Trim() -eq $m.glibc.required) "$high / $($m.glibc.required)"
+        $libs = (wsl -e sh -c "objdump -p '$there/Rilis' | awk '/NEEDED/ { print `$2 }' | LC_ALL=C sort") -join " "
+        Check "linux: daftar pustaka di manifest sama dengan objdump" ($libs -and $m.nativeDependencyDiscovery -eq "elf" -and $libs -eq ($m.nativeDependencies -join " ")) $libs
         Check "linux: program dimuat di alamat acak (PIE)" ($kind -match "DYN") $kind.Trim()
     }
     $hash = (Get-FileHash "$out\Rilis").Hash

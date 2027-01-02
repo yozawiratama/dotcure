@@ -15,6 +15,13 @@ public class LinuxReleaseTests
         var strings = new List<byte> { 0 };
         uint Add(string text) { uint at = (uint)strings.Count; strings.AddRange(Encoding.UTF8.GetBytes(text)); strings.Add(0); return at; }
         uint library = Add("libc.so.6");
+        // NEEDED libm, something else, NEEDED libc, the end, and a name after the end that must not count.
+        var dynamic = new byte[80];
+        foreach (var (at, kind, value) in new[] { (0, 1ul, Add("libm.so.6")), (16, 30ul, 8u), (32, 1ul, library), (64, 1ul, Add("libstale.so")) })
+        {
+            BinaryPrimitives.WriteUInt64LittleEndian(dynamic.AsSpan(at), kind);
+            BinaryPrimitives.WriteUInt64LittleEndian(dynamic.AsSpan(at + 8), value);
+        }
 
         var verneed = new byte[16 + needs.Length * 16];
         BinaryPrimitives.WriteUInt16LittleEndian(verneed, 1);
@@ -42,7 +49,7 @@ public class LinuxReleaseTests
         // The first section is empty by convention; the others name their string table, number 1.
         var parts = new (uint Type, uint Link, byte[] Data)[]
         {
-            (3, 0, strings.ToArray()), (11, 1, symbols.ToArray()), (0x6fffffff, 2, versions.ToArray()), (0x6ffffffe, 1, verneed),
+            (3, 0, strings.ToArray()), (11, 1, symbols.ToArray()), (0x6fffffff, 2, versions.ToArray()), (0x6ffffffe, 1, verneed), (6, 1, dynamic),
         };
         var file = new List<byte>(new byte[64]);
         var headers = new List<byte>(new byte[64]);
@@ -115,6 +122,21 @@ public class LinuxReleaseTests
     }
 
     [Fact]
+    public void The_libraries_come_from_the_program_itself()
+    {
+        using var folder = new Folder().With("Api", Elf(NeedsFmod)).With("cut", Elf(NeedsFmod)[..200]).With("script", "#!/bin/sh"u8.ToArray());
+        NativeDependencyResult Inspect(string name, string rid) => NativeDependencyInspector.Inspect(Path.Combine(folder.Path, name), TargetInfo.TryParse(rid, out var target, out _) ? target! : throw new ArgumentException(rid));
+
+        var api = Inspect("Api", "linux-arm64");
+        Assert.Equal("elf", api.Discovery);
+        Assert.Equal(new[] { "libc.so.6", "libm.so.6" }, api.Libraries);
+
+        // Unknown is not the same as "needs nothing".
+        foreach (var (name, rid) in new[] { ("cut", "linux-x64"), ("script", "linux-x64"), ("missing", "linux-x64"), ("Api", "win-x64") })
+            Assert.Equal(("not-available", null), (Inspect(name, rid).Discovery, Inspect(name, rid).Libraries));
+    }
+
+    [Fact]
     public void Other_files_and_debug_symbols_are_passed_over()
     {
         using var folder = new Folder().With("appsettings.json", "{}"u8.ToArray()).With("empty", Array.Empty<byte>()).With("Api.dbg", Elf(NeedsFmod)).With("page.js", new byte[] { 0x7f, (byte)'E' });
@@ -157,6 +179,8 @@ public class LinuxReleaseTests
             using var file = new MemoryStream(bytes);
             if (!ElfFile.IsElf(file)) return;
             try { ElfFile.ReadVersionNeeds(file); }
+            catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException) { }
+            try { ElfFile.ReadLibraries(file); }
             catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException) { }
         }
     }
