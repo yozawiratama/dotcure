@@ -111,6 +111,12 @@
            Text="The front end did not build ('npm run build' in web/, code $(_CureWebExit)). See the output above: a type error there usually means the C# endpoints changed and the page still uses the old shape." />
     <Error Condition="!Exists('$(CureWebDir)dist\index.html')" Code="CWB9004"
            Text="'npm run build' succeeded but web/dist/index.html does not exist. Cure embeds web/dist; keep Vite's build.outDir at its default." />
+    <!-- Brotli copies, made once here and not while the program runs. Turn off with <CureWebCompress>false</CureWebCompress>. -->
+    <Exec Condition="'$(CureWebCompress)' != 'false'" Command="node &quot;$(MSBuildThisFileDirectory)cure-compress.mjs&quot; dist" WorkingDirectory="$(CureWebDir)" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="_CureCompressExit" />
+    </Exec>
+    <Error Condition="'$(CureWebCompress)' != 'false' and '$(_CureCompressExit)' != '0'" Code="CWB9005"
+           Text="Compressing web/dist failed (node, code $(_CureCompressExit)). See the output above, or build without compressed copies on purpose with -p:CureWebCompress=false." />
     <Touch Files="$(CureWebDir)dist\.cure-stamp" AlwaysCreate="true" />
   </Target>
 

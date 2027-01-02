@@ -25,6 +25,11 @@ check('the page is served from the binary', r.status === 200 && r.type.startsWit
 const asset = r.text.match(/\/assets\/[^"]+\.js/)?.[0] ?? '/assets/none.js';
 r = await get(asset);
 check('a hashed asset is served and cached for good', r.status === 200 && r.type.startsWith('text/javascript') && r.cache.includes('immutable') && r.text.length > 1000);
+// fetch undoes the compression, so the size on the wire is read from the header.
+const wire = async (encoding) => { const a = await fetch(base + asset, { headers: { 'accept-encoding': encoding }, signal: AbortSignal.timeout(10_000) }); const t = await a.text(); return { encoding: a.headers.get('content-encoding') ?? '', length: Number(a.headers.get('content-length')), t }; };
+const plain = await wire('identity');
+const small = await wire('br');
+check('a browser that accepts Brotli gets a smaller copy with the same content', plain.encoding === '' && small.encoding === 'br' && small.length < plain.length * 0.6 && small.t === plain.t, `${plain.length} -> ${small.length}`);
 r = await get('/some/client/route');
 check('an address without an extension is the page (client-side routing)', r.status === 200 && r.text.includes('<div id="app">'));
 check('a missing file is 404', (await get('/missing.js')).status === 404);

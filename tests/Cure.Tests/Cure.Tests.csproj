@@ -28,6 +28,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Include="..\..\eng\build\CureLive.cs" Link="Shipped\CureLive.cs" />
     <Compile Include="..\..\eng\build\CureSort.cs" Link="Shipped\CureSort.cs" />
+    <Compile Include="..\..\eng\build\CureWeb.cs" Link="Shipped\CureWeb.cs" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

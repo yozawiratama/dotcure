@@ -28,17 +28,14 @@ internal static class CureWeb
     /// <summary>Paths that belong to the server. A miss under them is a 404, never the page.</summary>
     private static readonly string[] ServerPaths = { "/api", "/live", "/health" };
 
+    /// <summary>Folders in which every name holds a hash of the content: Vite's and SvelteKit's.</summary>
+    private static readonly string[] HashedPaths = { "/assets/", "/_app/immutable/" };
+
     public static void Map(WebApplication app)
     {
         var assembly = typeof(CureWeb).Assembly;
-        var files = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var name in assembly.GetManifestResourceNames())
-        {
-            if (name.StartsWith(Prefix, StringComparison.Ordinal))
-                files["/" + name[Prefix.Length..].Replace('\\', '/')] = name;
-        }
-
-        if (files.Count == 0)
+        var site = new Site(assembly.GetManifestResourceNames(), assembly.GetManifestResourceStream);
+        if (site.IsEmpty)
         {
 #if DEBUG
             // A Debug build embeds nothing: during development the front end comes from Vite.
@@ -48,49 +45,100 @@ internal static class CureWeb
         }
 
         // The pattern is spelled out: the default fallback skips every address that has an extension.
-        app.MapFallback("{*path}", (RequestDelegate)(context => ServeAsync(context, assembly, files)));
+        app.MapFallback("{*path}", (RequestDelegate)site.ServeAsync);
     }
 
-    private static async Task ServeAsync(HttpContext context, Assembly assembly, Dictionary<string, string> files)
+    /// <summary>The embedded files by address. A request path is only ever a key into these tables: nothing is read from disk.</summary>
+    internal sealed class Site
     {
-        var request = context.Request;
-        var response = context.Response;
-        bool head = HttpMethods.IsHead(request.Method);
-        if (!head && !HttpMethods.IsGet(request.Method))
+        private const string NotFoundPage = "/404.html";
+        private readonly Dictionary<string, string> _files = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _brotli = new(StringComparer.Ordinal);
+        private readonly Func<string, Stream?> _open;
+
+        public Site(IEnumerable<string> resources, Func<string, Stream?> open)
         {
-            response.StatusCode = StatusCodes.Status404NotFound;
-            return;
+            _open = open;
+            foreach (var name in resources)
+            {
+                if (name.StartsWith(Prefix, StringComparison.Ordinal))
+                    _files["/" + name[Prefix.Length..].Replace('\\', '/')] = name;
+            }
+            foreach (var (path, name) in _files)
+            {
+                if (path.EndsWith(".br", StringComparison.Ordinal) && _files.ContainsKey(path[..^3]))
+                    _brotli[path[..^3]] = name;
+            }
+            foreach (var path in _brotli.Keys) _files.Remove(path + ".br");
         }
 
-        // The path is only ever a key into the table built above: nothing is read from disk.
-        string path = request.Path.Value ?? "/";
-        if (!files.TryGetValue(path, out var resource))
+        public bool IsEmpty => _files.Count == 0;
+
+        public async Task ServeAsync(HttpContext context)
         {
-            // An address without an extension is a page of the client-side router.
-            if (Path.HasExtension(path) || IsServerPath(path) || !files.TryGetValue("/index.html", out resource))
+            var request = context.Request;
+            var response = context.Response;
+            bool head = HttpMethods.IsHead(request.Method);
+            var found = head || HttpMethods.IsGet(request.Method) ? Find(request.Path.Value ?? "/") : null;
+            if (found is not { } file)
             {
                 response.StatusCode = StatusCodes.Status404NotFound;
                 return;
             }
-            path = "/index.html";
+
+            string resource = _files[file];
+            if (_brotli.TryGetValue(file, out var compressed))
+            {
+                response.Headers.Append("Vary", "Accept-Encoding");
+                if (AcceptsBrotli(request))
+                {
+                    resource = compressed;
+                    response.Headers.ContentEncoding = "br";
+                }
+            }
+
+            using var stream = _open(resource) ?? throw new InvalidOperationException($"The embedded file '{resource}' is missing.");
+            if (file.EndsWith(NotFoundPage, StringComparison.Ordinal)) response.StatusCode = StatusCodes.Status404NotFound;
+            response.ContentType = ContentType(file);
+            response.ContentLength = stream.Length;
+            response.Headers.XContentTypeOptions = "nosniff";
+            response.Headers.CacheControl = Array.Exists(HashedPaths, p => file.StartsWith(p, StringComparison.Ordinal))
+                ? "public, max-age=31536000, immutable"
+                : "no-cache";
+            if (head) return;
+            await stream.CopyToAsync(response.Body, context.RequestAborted).ConfigureAwait(false);
         }
 
-        using var stream = assembly.GetManifestResourceStream(resource);
-        if (stream is null)
+        /// <summary>The embedded file that answers this address, or null for a plain 404.</summary>
+        private string? Find(string path)
         {
-            response.StatusCode = StatusCodes.Status404NotFound;
-            return;
+            if (_files.ContainsKey(path)) return path;
+            if (Path.HasExtension(path) || IsServerPath(path)) return null;
+
+            // A front end built as separate pages: /about is about.html or about/index.html.
+            string page = path.TrimEnd('/');
+            if (_files.ContainsKey(page + ".html")) return page + ".html";
+            if (_files.ContainsKey(page + "/index.html")) return page + "/index.html";
+
+            // A site with its own 404 page knows all its addresses; the page closest to the address is
+            // used, so /en/404.html can differ from /404.html. Without one, the address may be a page of
+            // the client-side router, which only the browser can tell.
+            for (int cut = page.LastIndexOf('/'); cut >= 0; cut = page.LastIndexOf('/'))
+            {
+                page = page[..cut];
+                if (_files.ContainsKey(page + NotFoundPage)) return page + NotFoundPage;
+            }
+            return _files.ContainsKey("/index.html") ? "/index.html" : null;
         }
 
-        response.ContentType = ContentType(path);
-        response.ContentLength = stream.Length;
-        response.Headers.XContentTypeOptions = "nosniff";
-        // Vite puts a content hash in every name under /assets, so those never change.
-        response.Headers.CacheControl = path.StartsWith("/assets/", StringComparison.Ordinal)
-            ? "public, max-age=31536000, immutable"
-            : "no-cache";
-        if (head) return;
-        await stream.CopyToAsync(response.Body, context.RequestAborted).ConfigureAwait(false);
+        private static bool AcceptsBrotli(HttpRequest request)
+        {
+            foreach (var coding in request.GetTypedHeaders().AcceptEncoding)
+            {
+                if (coding.Value.Equals("br", StringComparison.OrdinalIgnoreCase)) return coding.Quality != 0;
+            }
+            return false;
+        }
     }
 
     private static bool IsServerPath(string path)
